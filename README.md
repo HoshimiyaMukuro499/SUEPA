@@ -13,11 +13,8 @@ image plus CSV tables.
 
 ![SUEPA interface](docs/screenshot.png)
 
-> **关于名字**：原提议 “Simplified Uniform EP Annotator” 中 `Uniform`
-> 语义稍偏；这里改为 **Unified**（统一 SDS-PAGE / Western blot / native gel），
-> 并把 EP 展开为 **Electrophoresis Photo**，全称为
-> **Simplified Unified Electrophoresis Photo Annotator**，缩写仍为 **SUEPA**。
-> 中文可写作 “SUEPA 凝胶电泳照片标注器”。
+> **Name:** SUEPA = **S**implified **U**nified **E**lectrophoresis **P**hoto **A**nnotator.
+> 中文：SUEPA 凝胶电泳照片标注器。
 
 ## 功能
 
