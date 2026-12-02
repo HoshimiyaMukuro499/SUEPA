@@ -77,8 +77,8 @@ image plus CSV tables.
 ## 安装
 
 ```bash
-git clone https://github.com/HoshimiyaMukuro499/EP_Annotaion.git
-cd EP_Annotaion
+git clone https://github.com/HoshimiyaMukuro499/SUEPA.git
+cd SUEPA
 pip install -r requirements.txt
 python suePA.py
 ```
