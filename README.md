@@ -1,220 +1,237 @@
-# EP_Annotaion
+# SUEPA — Simplified Unified Electrophoresis Photo Annotator
 
-A small interactive tool for annotating gel electrophoresis photos:
-measure the distance from each band to the loading line, mark marker lanes, label
-relative molecular masses, and export an annotated image plus a long-format CSV.
+**SUEPA** is a desktop tool for annotating and measuring gel electrophoresis /
+Western blot photos. Click lanes and bands, measure migration distance and
+thickness, calibrate against marker proteins, fit a standard curve, calculate
+apparent molecular weights, measure band grayscale, and export an annotated
+image plus CSV tables.
 
-一个用于凝胶电泳照片的交互式标注与测量小工具：直接标注原图
-（可选 `--rectify` 自动提取凝胶区域、`--flip` 翻转）、点击泳道与条带、测量条带
-中心到加样参考线的距离和条带厚度、标注 Marker 的相对分子质量、标注指示剂前沿
-（dye front），并导出带标注的 PNG 与长表格 CSV。
+**SUEPA** 是一个用于凝胶电泳 / Western blot 照片的桌面标注与测量工具：
+点击泳道与条带，测量条带中心到加样参考线的距离和条带厚度；输入 Marker
+分子量后自动拟合标准曲线、换算每条带的表观分子量、测量条带灰度；最后导出
+带标注的 PNG 与 CSV。界面使用系统原生 Tk/ttk 控件，支持高 DPI 屏幕。
+
+![SUEPA interface](docs/screenshot.png)
+
+> **关于名字**：原提议 “Simplified Uniform EP Annotator” 中 `Uniform`
+> 语义稍偏；这里改为 **Unified**（统一 SDS-PAGE / Western blot / native gel），
+> 并把 EP 展开为 **Electrophoresis Photo**，全称为
+> **Simplified Unified Electrophoresis Photo Annotator**，缩写仍为 **SUEPA**。
+> 中文可写作 “SUEPA 凝胶电泳照片标注器”。
 
 ## 功能
 
-- **直接使用原图**：默认不裁胶、不翻转，打开什么图就标注什么图。
-- **可选凝胶提取**：加 `--rectify` 自动检测凝胶四角并透视校正，`--flip` 水平翻转，
-  检测不准时用 `--manual-corners` 手动点四角。
-- **泳道与条带标注**：点击泳道中心自动编号，点击条带上、下边缘完成一条带。
-- **距离与厚度**：以加样参考线为基准，输出每条带的中心距离与厚度（默认 mm）。
-- **Marker**：任意泳道可按 `m` 设为 Marker，可连续测量任意多条带。
-- **相对分子质量**：为靠近图像边缘的 Marker 输入 kDa，在图片左/右侧生成标尺。
-- **指示剂前沿（dye front）**：按 `t` 点击指示剂前沿位置，全图绘制一条横贯的虚线，
-  并标注其到加样参考线的距离（mm）。
-- **应用内裁剪**：按 `c` 框选，之后只显示框选范围内的图像。
-- **导出**：标注图 PNG + 长表格 CSV（一条带一行，Marker 多条带不会互相覆盖）。
-- **命令行**：支持直接指定图片、演示模式、从已有 CSV 还原重绘等。
+- **原生控件界面**：右侧为 Tk/ttk 标签页、原生复选框与按钮，字号 11 pt，
+  高 DPI 下也清晰；不再使用画在图上的小型 Matplotlib 控件。
+- **图片处理**：裁剪（框选）→ 应用 / 取消；水平翻转图片（会镜像泳道并重新编号）；
+  命令行还支持 `--rectify` 自动提取凝胶区域、`--manual-corners` 手动点四角。
+- **泳道与条带**：点击泳道中心自动编号；点击条带上、下边缘完成一条带。
+- **距离与厚度**：以加样参考线为基准，输出条带中心距离和厚度（mm 或 px）。
+- **Marker 分子量**：在 “Marker / 定量” 页选择泳道、设为/取消 Marker、
+  按条带从上到下输入 kDa 并应用。
+- **标准曲线**：对 Marker 的距离–log10(kDa) 做线性拟合，显示方程与 R²；
+  同时给出全局拟合分子量和分段插值分子量（超出 Marker 范围的拟合值标 `~`）。
+- **条带名称**：条带列表点选 + 名称表单；可设置文字/箭头颜色、显示或不显示
+  计算分子量、标注在左侧/右侧/自动；默认画在图片内部，也可切到图像外侧。
+- **指示剂前沿（dye front）**：点击标注、删除，或直接输入距离 mm 设置。
+- **灰度测量**：每条带的平均/最小/最大灰度、背景、净信号、面积。
+- **显示图层**：14 个复选框，逐项控制输出版式；`测量图 / 论文图 / 极简 /
+  全部显示 / 全部隐藏` 五个预设。
+- **编辑 / 撤销**：上一条/完成/跳过/撤销泳道；撤销最后一条带、清空本泳道、
+  取消未完成条带、删除条带（点选）、重设参考线；保存后可返回编辑。
+- **导出**：标注图 PNG、主测量长表 CSV、标准曲线/灰度定量 CSV。
+- **命令行**：支持指定图片、演示模式、从已有 CSV 还原重绘、论文样式输出。
 
-## 新增功能（2026-11）
+## 界面
 
-- **指示剂前沿（dye front）**：按 `t` 点击前沿位置，全图绘制一条横贯的虚线，并标出
-  它到加样参考线的距离；`Delete` 移除。CSV 增加 `dye_front_px` / `dye_front_value`
-  两列，也可用 `--dye-front-mm` / `--dye-front-px` 不打开界面直接补标。
-- **已有结果可继续编辑**：`--from-csv ... --edit` 载入旧标注后打开交互窗口，原有泳道、
-  条带、Marker 分子量全部保留，补完按 `q` 保存。
-- **裁剪区域可还原**：应用内 `c` 裁剪的矩形会写入 CSV 的
-  `img_x0_px / img_y0_px / img_w_px / img_h_px`；旧版 CSV 没记录时，会根据
-  `*_lane_annotated.png` 自动反推，避免重新载入时标注整体错位。
-- **默认使用原图**：自动提取凝胶四角、自动翻转改为可选（`--rectify` / `--flip`），
-  默认不再改动图像。
-- **统一为通用程序**：脚本更名为 `gel_mark_interactive.py`，不再绑定 SDS 或 WB，
-  任何凝胶 / 印迹照片都可以直接使用。
+右侧是六个标签页：
 
-## 环境要求
+- **图片处理**：`裁剪（框选）` → 拖动矩形 → `应用裁剪` / `取消裁剪`；
+  `水平翻转图片` 会把图像和泳道一起镜像，并按从左到右重新编号。
+- **显示图层**：14 个复选框，逐项控制输出内容；五个预设按钮。
+  其中 **名称在图片内** 默认勾选：条带名称画在图像内部（白底、可读）；
+  取消勾选则回到图像外侧的标签列。
+- **编辑 / 撤销**：上一条泳道、完成本泳道、跳过本泳道、撤销上一条泳道；
+  撤销最后一条带、清空本泳道、取消未完成条带、**删除条带（点选）**、
+  重设参考线；完成后返回编辑。
+- **条带标注**：
+  - **指示剂前沿**：显示当前位置和到加样线的距离；`点击标注`、`删除`，
+    或输入 mm 后 `设置`。
+  - **条带列表**：所有条带一行一条（泳道、带号、距离、kDa、名称），
+    点行选中并在画布高亮。
+  - **名称表单**：名称、是否显示分子量、左侧/右侧/自动、`颜色`（系统调色板，
+    文字和箭头同色），`应用名称` / `删除名称`；`图上点选` 可直接在画布上
+    点条带，选中后自动填入表单。
+- **Marker / 定量**：
+  - **Marker 分子量**：选择泳道 → `设为/取消 Marker` → 按从上到下填写
+    该泳道各条带的 kDa（逗号分隔）→ `应用分子量`；`清除` 可清空。
+  - 自动做 Marker 距离–log10(kDa) 线性拟合，显示方程和 R²。
+  - `打开标准曲线与定量表` 弹出窗口：左边是拟合图，右边是方程/R²，
+    下方表格给出每条带的**拟合 kDa、插值 kDa、平均灰度、最小/最大、背景、
+    净信号、面积**。
+  - `导出定量 CSV` 可单独保存这张表。
+- **输出**：保存 PNG / CSV、适应窗口、关闭窗口。
 
-- Python 3.9+
-- `opencv-python`、`numpy`、`matplotlib`
-- `tkinter`（Windows / macOS 官方 Python 自带；Linux 需安装 `python3-tk`）
+所有操作都有按钮，键盘快捷键仍然保留。
 
 ## 安装
 
 ```bash
-pip install opencv-python numpy matplotlib
+git clone https://github.com/HoshimiyaMukuro499/EP_Annotaion.git
+cd EP_Annotaion
+pip install -r requirements.txt
+python suePA.py
 ```
 
-## 使用方法
+环境要求：
 
-```bash
-python gel_mark_interactive.py
-# 也可直接指定图片
-python gel_mark_interactive.py --src 4-8_Merge.tif
-```
+- Python 3.9+
+- `numpy`、`opencv-python`、`matplotlib`
+- `tkinter`（Windows / macOS 官方 Python 自带；Linux 需安装 `python3-tk`）
 
-启动后（省略 `--src` 会弹出文件选择框，默认定位在脚本所在文件夹）：
+也可以直接使用 Windows 单文件 exe：见 [Windows 可执行文件](#windows-可执行文件)。
 
-1. 默认直接使用原图；需要提取凝胶区域时加 `--rectify`（--manual-corners 手动点四角），需要左右翻转时加 `--flip`。
-2. **第 1 步**：点击凝胶上侧加样参考线的位置；直接按 `Enter` 用图像上边缘。
-3. **第 2 步**：从左到右点击每条泳道中心，按 `Enter` 进入条带测量。
-4. **第 3 步**：点击条带上边缘、再点下边缘；Marker 泳道按 `m` 标记后可连续测多条带。
-5. **第 4 步**：Marker 泳道按 `k` 输入各条带的分子量（kDa），保存时也会询问。
-6. 需要时按 `t` 标注指示剂前沿（dye front）：点击前沿位置即可，`Delete` 可删除。
-7. 确认无误后按 `q` 保存退出。
+## 快速开始
 
-### 常用按键
+1. 运行 `python suePA.py`，选择图片；需要时先在 **图片处理** 页裁剪或翻转。
+2. **① 加样参考线**：点击凝胶上侧加样位置；直接按 `Enter` 用图像上边缘。
+3. **② 划分泳道**：从左到右点击每条泳道中心，按 `Enter` 进入测量。
+4. **③ 测量条带**：点击条带上边缘、再点下边缘；Marker 泳道按 `m` 标记后可
+   连续测多条带。
+5. **Marker / 定量**：选择 Marker 泳道，输入各条带 kDa 并 `应用分子量`。
+6. **条带标注**：点击标注指示剂前沿；在条带列表选中条带，填名称、选颜色和
+   侧别，点 `应用名称`。
+7. **显示图层**：勾选要输出的内容；可先点 `论文图` 预设。
+8. `保存 PNG / CSV` 或按 `q` 保存；保存后仍可切回编辑或调整图层再保存。
+   再按 `q` / `Enter` 或点 `关闭窗口` 退出。
+
+## Marker、标准曲线与灰度
+
+1. 先在 ③ 测量条带步骤里，把 Marker 泳道的每一条带都测出来。
+2. 打开 **Marker / 定量**，选择 Marker 泳道，按从上到下的顺序输入 kDa。
+   输入数量必须等于该泳道条带数。
+3. 标准曲线使用所有 Marker 点做 `log10(kDa) – 距离` 线性拟合：
+   - `拟合 kDa`：由全局拟合线计算；
+   - `插值 kDa`：由相邻 Marker 分段对数线性插值；
+   - 超出 Marker 距离范围的拟合值带 `~`。
+4. 灰度统计以“泳道内、所有条带之外”的像素中位数作为背景：
+   - 条带均值低于背景 → 暗带，净信号 = 背景 − 均值；
+   - 条带均值高于背景 → 亮带，净信号 = 均值 − 背景。
+5. `导出定量 CSV` 保存拟合/插值分子量和全部灰度列。
+
+## 常用按键
 
 | 按键 | 作用 |
 | --- | --- |
-| 左键 | 设定参考线 / 添加泳道中心 / 点条带上、下边缘 |
+| 左键 | 设定参考线 / 添加泳道中心 / 点条带上下边缘 / 命名模式点条带 |
 | `Enter` / `n` | 完成当前泳道，进入下一条（最后一条不会自动保存） |
 | `m` | 当前泳道设为 / 取消 Marker |
 | `k` | 输入当前 Marker 各条带的分子量（kDa） |
+| `l` | 进入 / 退出条带命名模式 |
+| `Delete` | 命名模式下删除所选条带的名称 |
 | `s` | 跳过当前泳道（无可见条带） |
-| `t` | 标注指示剂前沿（dye front）；进入后点击位置，`Delete` 删除，`Esc` 取消 |
+| `t` | 标注指示剂前沿 |
 | `b` / `z` / `d` | 上一条泳道 / 撤销最后一条带 / 清空当前泳道 |
-| `c` | 框选裁剪：拖出矩形后 `Enter` 应用，`Esc` 取消 |
+| `c` | 框选裁剪 |
 | `f` | 重新设定加样参考线（已有距离自动重算） |
-| `q` | 保存并退出 |
-| `r` / 滚轮 / 方向键 | 复位视图 / 缩放 / 平移 |
+| `q` | 第一次保存并停留；再按一次关闭 |
+| `r` / 滚轮 / 方向键 | 适应窗口 / 缩放 / 平移 |
 | `h` / `?` | 显示 / 隐藏按键说明 |
 
-## 命令行参数
+## 命令行
+
+```bash
+python suePA.py                  # 弹窗选择图片
+python suePA.py --src image.tif  # 直接指定图片
+python suePA.py --rectify        # 自动提取凝胶区域
+python suePA.py --rectify --flip # 提取后水平翻转
+python suePA.py --manual-corners # 手动点凝胶四角
+python suePA.py --demo           # 无交互生成示例标注图
+```
 
 | 参数 | 说明 |
 | --- | --- |
 | `--src` | 图片路径；省略时弹出文件选择框 |
 | `--out-prefix` | 输出文件名前缀（默认为图片文件名） |
-| `--rectify` | 自动检测凝胶四角并透视校正（默认关闭，直接用原图） |
+| `--rectify` | 自动检测凝胶四角并透视校正 |
 | `--manual-corners` | 手动点击凝胶四角（隐含 `--rectify`） |
-| `--flip` | 水平翻转图像（默认不翻转） |
-| `--demo` | 无交互，用预设示例生成一张标注图 |
-| `--mm-per-px` | 覆盖比例（mm/像素）；未用 `--rectify` 时给出才会以 mm 为单位 |
-| `--no-crop` | （兼容旧参数）等同于默认行为：不自动提取凝胶区域 |
-| `--no-flip` | （兼容旧参数）不翻转；现在默认就不翻转 |
-| `--marker-kda` | Marker 分子量，按从上到下用逗号分隔，如 `180,130,100,70,55,40,35` |
-| `--from-csv` | 从已有的 `*_lane_measurements.csv` 还原并重绘，默认不再交互（常配合 `--marker-kda`） |
-| `--edit` | 配合 `--from-csv`：打开交互窗口继续手动编辑（泳道、条带、kDa 全部保留），`q` 保存 |
-| `--dye-front-mm` | 指示剂前沿距加样参考线的距离（mm），与 `--from-csv` 配合可直接补标 |
-| `--dye-front-px` | 指示剂前沿的 y 像素坐标（凝胶图内），优先级高于 `--dye-front-mm` |
-| `--crop-rect x0,y0,x1,y1` | 配合 `--from-csv`：手动指定旧结果的裁剪区域（像素坐标） |
+| `--flip` | 水平翻转图像 |
+| `--demo` | 无交互，用预设示例生成标注图 |
+| `--mm-per-px` | 覆盖比例（mm/像素） |
+| `--marker-kda` | Marker 分子量，按从上到下逗号分隔 |
+| `--from-csv` | 从已有 `*_lane_measurements.csv` 还原并重绘 |
+| `--edit` | 配合 `--from-csv`：打开交互窗口继续编辑 |
+| `--dye-front-mm` / `--dye-front-px` | 给已有结果补标指示剂前沿 |
+| `--crop-rect x0,y0,x1,y1` | 手动指定旧结果的裁剪区域 |
+| `--paper-style` | 输出论文展示样式（隐藏测量层，保留名称与 Marker 标尺） |
 
-### 选项详解
-
-**基础**
-
-- `--src`：要标注的图片路径。省略时弹出文件选择框，默认定位在脚本所在文件夹。
-- `--out-prefix`：输出文件名前缀，默认取图片文件名。例如对 `4-8_Merge.tif` 运行会得到
-  `4-8_Merge_gel.png`、`4-8_Merge_lane_annotated.png` 等；换前缀可避免覆盖旧结果。
-
-**图像预处理（默认全部关闭，直接用原图）**
-
-- `--rectify`：自动检测凝胶四角并做透视校正，得到规整的凝胶图；同时按仪器
-  “拍摄面积 12×15 cm”估算 mm/像素，输出单位自动变成 mm。
-- `--manual-corners`：不用自动检测，改为手动依次点击左上、右上、右下、左下四个角，
-  隐含 `--rectify`。
-- `--flip`：水平左右翻转图像，常用于让泳道按从左到右的顺序排列。
-- `--mm-per-px`：已知拍摄比例时直接指定（mm/像素）。不启用 `--rectify` 时，
-  只有给出这个参数才会以 mm 为单位，否则默认用像素。
-- `--no-crop` / `--no-flip`：旧版参数，只为兼容保留；现在的默认行为已经如此。
-
-**复用已有结果（不用重新点泳道和条带）**
-
-- `--from-csv`：读取已有的 `*_lane_measurements.csv`，还原泳道、条带、Marker 标记、
-  分子量、指示剂前沿和裁剪区域，然后重绘并保存；默认不打开界面。
-- `--edit`：配合 `--from-csv` 使用，才会打开交互窗口。程序停在「③ 测量条带」，
-  可继续补测条带、按 `t` 补指示剂前沿、按 `k` 改分子量，确认后按 `q` 保存。
-- `--marker-kda`：给 Marker 泳道批量填分子量，按从上到下用逗号分隔；
-  与 `--from-csv` 合用即可给旧结果补加 kDa 标尺。
-- `--dye-front-mm`：不打开界面的情况下补指示剂前沿，给出它到加样参考线的距离（mm）。
-- `--dye-front-px`：同上，但直接给出指示剂前沿在凝胶图中的 y 像素坐标
-  （值越大越靠下）；同时给出时以 px 为准。
-- `--crop-rect x0,y0,x1,y1`：旧结果当年用 `c` 裁剪过、自动恢复失败时，
-  手动指定裁剪矩形（相对 `<前缀>_gel*.png` 的像素坐标）。
-
-**其他**
-
-- `--demo`：无需交互，用预设的泳道和条带生成一张示例标注图，用来检查环境是否正常。
-
-示例：给已有测量结果补加分子量标尺，无需重新点击：
-
-```bash
-python gel_mark_interactive.py --from-csv 4-8_Merge_lane_measurements.csv \
-    --marker-kda "180,130,100,70,55,40,35"
-```
-
-**推荐：打开已有结果手动补标指示剂前沿**（不用自己量，直接点）：
-
-```bash
-python gel_mark_interactive.py --from-csv 4-8_Merge_lane_measurements.csv --edit
-```
-
-打开后原有的泳道、条带、分子量都在，程序停在「③ 测量条带」：
-按 `t` → 在指示剂前沿位置点一下 → 按 `q` 保存，同名的 CSV / PNG 会被更新。
-`Delete` 可移除已标的前沿，`Esc` 取消本次设置。
-
-示例：给已有结果补标指示剂前沿（距离单位 mm，从加样参考线量起，无需打开界面）：
-
-```bash
-python gel_mark_interactive.py --from-csv 4-8_Merge_lane_measurements.csv \
-    --dye-front-mm 32.5
-```
-
-也可以用像素坐标（y 值，越大越靠下）：
-
-```bash
-python gel_mark_interactive.py --from-csv 4-8_Merge_lane_measurements.csv \
-    --dye-front-px 496
-```
-
-多个参数可以叠加，例如同时补分子量与指示剂前沿：
-
-```bash
-python gel_mark_interactive.py --from-csv 4-8_Merge_lane_measurements.csv \
-    --marker-kda "180,130,100,70,55,40,35" --dye-front-mm 32.5
-```
-
-> 注意：`--from-csv` 会重写同名的 `*_lane_measurements.csv` 和 `*_lane_annotated.png`，
-> 运行前请先关闭 Excel / 看图软件；若文件被占用，程序会自动写到 `_alt` 文件。
-> 生成后再次读取该 CSV 时会自动保留指示剂前沿。
-
-> **关于应用内裁剪（`c`）**：新版 CSV 会记录 `img_x0_px / img_y0_px / img_w_px /
-> img_h_px`。旧版结果如果当年按 `c` 裁剪过，`--from-csv` / `--edit` 会自动从
-> `*_lane_annotated.png` 反推裁剪区域并精确复位；自动恢复失败时会给出警告，
-> 可用 `--crop-rect x0,y0,x1,y1` 手动指定（坐标相对 `<前缀>_gel*.png`）。
-
-## 输出文件
-
-与图片同名、保存在脚本所在文件夹：
+## 输出与 CSV
 
 | 文件 | 内容 |
 | --- | --- |
-| `<前缀>_gel.png` | 实际用于标注的图（未翻转；`--from-csv` 还原时使用） |
-| `<前缀>_gel_flipped.png` | 实际用于标注的图（已翻转） |
+| `<前缀>_gel.png` / `<前缀>_gel_flipped.png` | 实际用于标注的凝胶图，供 `--from-csv` 还原 |
 | `<前缀>_lane_annotated.png` | 最终标注图 |
-| `<前缀>_lane_measurements.csv` | 长表格，一条带一行；未测泳道也会保留一行并注明 `not_measured` |
+| `<前缀>_lane_measurements.csv` | 主测量长表，一条带一行 |
+| `<前缀>_quantification.csv` | 定量表：拟合/插值 kDa + 灰度统计 |
 
-CSV 主要列：`lane_index, label, is_marker, band_index, band_count,
+主 CSV 主要列：
+
+`lane_index, label, is_marker, band_index, band_count,
 x_center_px, x_left_px, x_right_px, y_top_px, y_bottom_px, y_center_px,
 thickness_px, thickness_value, distance_px, distance_value, marker_kda,
-dye_front_px, dye_front_value,
-img_x0_px, img_y0_px, img_w_px, img_h_px, unit, note`
-（含有指示剂前沿的图，所有行都会填上 `dye_front_px` / `dye_front_value`；
-`img_*` 记录应用内裁剪区域，便于下次精确还原）。
+estimated_kda, mw_extrapolated, band_name, label_side, label_show_mw,
+label_color, dye_front_px, dye_front_value, img_x0_px, img_y0_px,
+img_w_px, img_h_px, unit, note`
+
+- `marker_kda`：Marker 泳道手工输入的分子量。
+- `estimated_kda`：分段插值得到的表观分子量；`mw_extrapolated=1` 表示外推。
+- `band_name` / `label_side` / `label_show_mw` / `label_color`：条带名称标注，
+  包括文字与箭头颜色，`--from-csv` 会恢复。
+- `img_*`：应用内裁剪区域，用于下次精确还原。
+
+## Windows 可执行文件
+
+仓库提供单文件 `dist/SUEPA.exe`（约 229 MB），图标为 `suepa.ico` / `suepa.png`。
+
+- 双击 `SUEPA.exe` 打开界面；也可以命令行传图片：
+  `SUEPA.exe --src 图片.tif`
+- 打包版的 PNG / CSV 默认写到 **exe 所在文件夹**；建议把 exe 放到自己的工作目录
+  再运行。
+- 首次启动需要解包，约几秒钟；文件较大，因为打包了 Python、numpy、OpenCV、
+  matplotlib 和 MKL 运行库。
+- exe 未签名，Windows 可能弹 SmartScreen，点“更多信息 → 仍要运行”。
+
+重新打包：
+
+```bash
+pip install pyinstaller
+build_exe.bat
+```
+
+`build_exe.bat` 会调用 PyInstaller，生成 `dist\SUEPA.exe`。
+
+## 项目结构
+
+```
+suepa.py                主程序（Tk UI + Matplotlib 画布）
+suepa.ico / suepa.png   应用图标
+build_exe.bat           PyInstaller 打包脚本
+requirements.txt        运行依赖
+docs/screenshot.png     README 界面截图
+README.md
+LICENSE                 MIT
+```
 
 ## 注意事项
 
-- 输出文件正被 Excel / 看图软件打开时写入会失败，程序会自动改写到 `_alt` 文件并提示。
-- 支持中文路径（内部使用 `imdecode` / `imencode` 读写）。
-- 用 `--rectify` 自动提取凝胶时，比例尺按仪器“拍摄面积 12×15 cm”估算，可用 `--mm-per-px` 覆盖；
-  直接用原图时默认单位为像素，给出 `--mm-per-px` 才会换算成 mm。
+- `--from-csv` 会重写同名 CSV / PNG；运行前请关闭 Excel / 看图软件，
+  文件被占用时会自动写到 `_alt` 文件。
+- 支持中文路径（内部使用 `imdecode` / `imencode`）。
+- `--rectify` 的比例尺按仪器“拍摄面积 12×15 cm”估算，可用 `--mm-per-px` 覆盖。
+- 条带名称默认在图片内部；如果希望像论文那样放在图像外侧，取消
+  “显示图层 → 名称在图片内” 即可。
+- 灰度统计按“泳道宽度 × 条带上下边缘”的矩形计算；背景取泳道内所有条带之外
+  像素的中位数。
 
 ## License
 

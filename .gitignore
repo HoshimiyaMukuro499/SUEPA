@@ -1,6 +1,11 @@
 __pycache__/
 *.pyc
 
+# PyInstaller 打包产物
+build/
+dist/
+*.spec
+
 # 程序输出（标注图 / 测量表 / 中间凝胶图）
 *_gel_flipped.png
 *_lane_annotated.png
