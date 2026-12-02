@@ -80,7 +80,7 @@ image plus CSV tables.
 git clone https://github.com/HoshimiyaMukuro499/SUEPA.git
 cd SUEPA
 pip install -r requirements.txt
-python suePA.py
+python suepa.py
 ```
 
 环境要求：
@@ -93,7 +93,7 @@ python suePA.py
 
 ## 快速开始
 
-1. 运行 `python suePA.py`，选择图片；需要时先在 **图片处理** 页裁剪或翻转。
+1. 运行 `python suepa.py`，选择图片；需要时先在 **图片处理** 页裁剪或翻转。
 2. **① 加样参考线**：点击凝胶上侧加样位置；直接按 `Enter` 用图像上边缘。
 3. **② 划分泳道**：从左到右点击每条泳道中心，按 `Enter` 进入测量。
 4. **③ 测量条带**：点击条带上边缘、再点下边缘；Marker 泳道按 `m` 标记后可
@@ -141,12 +141,12 @@ python suePA.py
 ## 命令行
 
 ```bash
-python suePA.py                  # 弹窗选择图片
-python suePA.py --src image.tif  # 直接指定图片
-python suePA.py --rectify        # 自动提取凝胶区域
-python suePA.py --rectify --flip # 提取后水平翻转
-python suePA.py --manual-corners # 手动点凝胶四角
-python suePA.py --demo           # 无交互生成示例标注图
+python suepa.py                  # 弹窗选择图片
+python suepa.py --src image.tif  # 直接指定图片
+python suepa.py --rectify        # 自动提取凝胶区域
+python suepa.py --rectify --flip # 提取后水平翻转
+python suepa.py --manual-corners # 手动点凝胶四角
+python suepa.py --demo           # 无交互生成示例标注图
 ```
 
 | 参数 | 说明 |
