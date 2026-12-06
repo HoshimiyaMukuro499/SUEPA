@@ -95,7 +95,7 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 import cv2
 import numpy as np
@@ -808,6 +808,8 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
              hover_uid=None):
     if opts is None:
         opts = default_display_options()
+    lane_fs = float(opts.get("lane_font_size", 8.0))
+    band_fs = float(opts.get("band_font_size", 6.5))
     H, W = rgb_bgr.shape[:2]
     scale, unit = model.scale, model.unit
     ax.imshow(cv2.cvtColor(rgb_bgr, cv2.COLOR_BGR2RGB),
@@ -870,7 +872,8 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
             bbox_fc = "#222222" if lc in ("#ffffff", "white") else "white"
             ax.text(l["x"], 8 if final else 14, labels[i],
                     color=lane_color,
-                    fontsize=8 if final else 12,
+                    fontsize=(lane_fs if final
+                              else max(8.0, lane_fs + 4.0)),
                     ha="center", va="top", zorder=6,
                     bbox=(dict(boxstyle="round,pad=0.12", fc=bbox_fc,
                                ec="none", alpha=0.75) if detail else None))
@@ -922,7 +925,9 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
                             y_txt = b["bottom"] + 4
                             va = "top"
                         ax.text(cx, y_txt, mw_txt, color="#0D47A1",
-                                fontsize=5.5 if final else 7,
+                                fontsize=(max(5.0, band_fs - 1.0)
+                                          if final
+                                          else max(6.0, band_fs)),
                                 ha="center", va=va, zorder=7,
                                 bbox=dict(boxstyle="round,pad=0.06",
                                           fc="white", ec="none",
@@ -1192,7 +1197,12 @@ def draw_band_labels(ax, model, opts, final, ruler_sides):
                 bbox = None
             ax.annotate(
                 text, xy=xy, xytext=(x_text, float(y)),
-                ha=ha, va="center", fontsize=6.5 if final else 8,
+                ha=ha, va="center",
+                fontsize=(float(opts.get("band_font_size", 6.5))
+                          if final
+                          else max(8.0,
+                                   float(opts.get("band_font_size", 6.5))
+                                   + 1.5)),
                 color=color, zorder=8, linespacing=1.1,
                 annotation_clip=False, bbox=bbox,
                 arrowprops=dict(arrowstyle="->", color=color,
@@ -1726,6 +1736,8 @@ class MarkerUI:
         self.lane_color = "#000000"
         self.opts["lane_color"] = self.lane_color
         self.opts.setdefault("marker_ruler_side", "auto")
+        self.opts.setdefault("lane_font_size", 8.0)
+        self.opts.setdefault("band_font_size", 6.5)
         self.selected_uid = None
         self.hover_uid = None
         self._widget_guard = False
@@ -1978,6 +1990,26 @@ class MarkerUI:
         ttk.Button(preset, text="全部隐藏",
                    command=self._hide_all_layers).grid(
             row=2, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
+        font_row = ttk.Frame(self.display_tab)
+        font_row.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(font_row, text="字号：泳道").pack(side=tk.LEFT)
+        self.lane_font_var = tk.StringVar(
+            value="%g" % self.opts.get("lane_font_size", 8.0))
+        lane_spin = ttk.Spinbox(
+            font_row, from_=5, to=24, width=4,
+            textvariable=self.lane_font_var, command=self._on_font_size)
+        lane_spin.pack(side=tk.LEFT, padx=2)
+        lane_spin.bind("<Return>", lambda e: self._on_font_size())
+        ttk.Label(font_row, text="条带").pack(side=tk.LEFT)
+        self.band_font_var = tk.StringVar(
+            value="%g" % self.opts.get("band_font_size", 6.5))
+        band_spin = ttk.Spinbox(
+            font_row, from_=5, to=24, width=4,
+            textvariable=self.band_font_var, command=self._on_font_size)
+        band_spin.pack(side=tk.LEFT, padx=2)
+        band_spin.bind("<Return>", lambda e: self._on_font_size())
+        ttk.Button(font_row, text="应用",
+                   command=self._on_font_size).pack(side=tk.LEFT, padx=3)
         ttk.Label(self.display_tab,
                   text="勾选立即预览；保存时使用当前勾选。",
                   style="Hint.TLabel", wraplength=240,
@@ -2219,8 +2251,15 @@ class MarkerUI:
             text="分子量（%s，从上到下，逗号分隔）：" % self.model.mw_unit)
         self.marker_mw_label.pack(anchor="w", pady=(4, 0))
         self.marker_kda_var = tk.StringVar()
-        ttk.Entry(marker_box, textvariable=self.marker_kda_var).pack(
-            fill=tk.X, pady=(2, 0))
+        self.marker_kda_entry = ttk.Entry(
+            marker_box, textvariable=self.marker_kda_var)
+        self.marker_kda_entry.pack(fill=tk.X, pady=(2, 0))
+        self.marker_kda_entry.bind("<Return>",
+                                   self._on_marker_entry_return)
+        self.marker_kda_entry.bind("<FocusOut>",
+                                   self._on_marker_entry_focusout)
+        ttk.Label(marker_box, text="输入后按 Enter 或点“应用分子量”。",
+                  style="Hint.TLabel").pack(anchor="w")
         row_btns = ttk.Frame(marker_box)
         row_btns.pack(fill=tk.X, pady=(4, 0))
         ttk.Button(row_btns, text="应用分子量",
@@ -2436,6 +2475,18 @@ class MarkerUI:
         self._refresh_quant_summary()
         self._update_hud()
         self.redraw()
+        try:
+            self.canvas.draw()
+        except Exception:
+            pass
+
+    def _on_marker_entry_return(self, event=None):
+        self._apply_marker_kda()
+        return "break"
+
+    def _on_marker_entry_focusout(self, event=None):
+        if self.marker_kda_var.get().strip():
+            self._apply_marker_kda()
 
     def _clear_marker_kda(self):
         idx = self._marker_lane_index()
@@ -2529,6 +2580,26 @@ class MarkerUI:
             if key in ("marker_ruler", "all_band_mw"):
                 var.set(bool(self.opts[key]))
         self.redraw()
+
+    def _on_font_size(self):
+        try:
+            lane_fs = float(self.lane_font_var.get())
+            band_fs = float(self.band_font_var.get())
+        except ValueError:
+            self._msg("字号请输入数字（5–24）。")
+            self._update_hud()
+            return
+        lane_fs = min(24.0, max(5.0, lane_fs))
+        band_fs = min(24.0, max(5.0, band_fs))
+        self.opts["lane_font_size"] = lane_fs
+        self.opts["band_font_size"] = band_fs
+        self.lane_font_var.set("%g" % lane_fs)
+        self.band_font_var.set("%g" % band_fs)
+        self.redraw()
+        try:
+            self.canvas.draw()
+        except Exception:
+            pass
 
     # -- 条带列表 / 名称表单 ---------------------------------------------
     def _refresh_band_tree(self):
