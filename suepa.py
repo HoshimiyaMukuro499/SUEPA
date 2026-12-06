@@ -69,7 +69,7 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
     <前缀>_lane_measurements.csv    测量长表：每条带一行
 
 CSV 列：
-    lane_index, label, is_marker, band_index, band_count,
+    lane_index, label, lane_name, is_marker, band_index, band_count,
     x_center_px, x_left_px, x_right_px,
     y_top_px, y_bottom_px, y_center_px,
     thickness_px, thickness_value,
@@ -83,9 +83,9 @@ CSV 列：
     thickness_value / distance_value 的单位由 unit 列给出（通常为 mm）；
     marker_kda 为该条带对应的分子量（kDa），仅 Marker 泳道填写；
     estimated_kda 为由 Marker 换算出的表观分子量，mw_extrapolated=1 表示
-    超出 Marker 覆盖范围、由全局拟合外推；band_name / label_side /
-    label_show_mw / label_color 记录条带名称标注（含文字与箭头颜色），
-    --from-csv 时会恢复。
+    超出 Marker 覆盖范围、由全局拟合外推；lane_name 是手动泳道名（空表示
+    自动编号）；band_name / label_side / label_show_mw / label_color 记录
+    条带名称标注（含文字与箭头颜色），--from-csv 时会恢复。
 """
 
 import argparse
@@ -94,6 +94,8 @@ import os
 import sys
 import textwrap
 import time
+
+__version__ = "0.3.0"
 
 import cv2
 import numpy as np
@@ -418,9 +420,11 @@ class GelModel:
         self.skipped = set()        # 明确标记为“无条带”的泳道
         self.marker_kda = {}        # lane_index -> [kDa, ...]，与条带从上到下对应
         self.band_labels = {}       # band_uid -> 名称标注
+        self.lane_labels = {}       # lane_index -> 手动泳道名（空表示用自动编号）
         self._next_uid = 1
 
-    def labels(self):
+    def auto_labels(self):
+        """按 Marker/样本自动生成泳道标签（M / M1 / 1 / 2 ...）。"""
         n_marker = sum(1 for l in self.lanes if l["marker"])
         out = []
         s = m = 0
@@ -432,6 +436,12 @@ class GelModel:
                 s += 1
                 out.append(str(s))
         return out
+
+    def labels(self):
+        """渲染用泳道标签：手动名称优先，否则用自动编号。"""
+        auto = self.auto_labels()
+        return [self.lane_labels.get(i, auto[i])
+                for i in range(len(auto))]
 
     def bounds(self, i):
         xs = [l["x"] for l in self.lanes]
@@ -845,15 +855,19 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
             if i == n_lane - 1:
                 ax.axvline(right, color="0.5", ls=":", lw=0.7, zorder=2)
         if opts.get("lane_numbers", True):
-            # 纯展示模式（没有测量框/距离数字）用黑色无底框，
-            # 更接近论文图；测量模式仍用红色提示。
+            # 纯展示模式（没有测量框/距离数字）默认黑色无底框，
+            # 更接近论文图；测量模式默认红色提示。用户可选黑/白/红。
             detail = (opts.get("measure_boxes", True)
                       or opts.get("distances", True))
+            lane_color = (opts.get("lane_color")
+                          or ("red" if detail else "black"))
+            lc = lane_color.lower()
+            bbox_fc = "#222222" if lc in ("#ffffff", "white") else "white"
             ax.text(l["x"], 8 if final else 14, labels[i],
-                    color="red" if detail else "black",
+                    color=lane_color,
                     fontsize=8 if final else 12,
                     ha="center", va="top", zorder=6,
-                    bbox=(dict(boxstyle="round,pad=0.12", fc="white",
+                    bbox=(dict(boxstyle="round,pad=0.12", fc=bbox_fc,
                                ec="none", alpha=0.75) if detail else None))
 
     # 测量结果
@@ -1095,8 +1109,15 @@ def draw_band_labels(ax, model, opts, final, ruler_sides):
                     text += "\n%s %s kDa" % (
                         "~" if extrap else "≈", format_kda(kda))
             color = (lab.get("color") or "black")
-            bbox = (dict(boxstyle="round,pad=0.18", fc="white",
-                         ec="none", alpha=0.78) if inside else None)
+            if inside:
+                lc = color.lower()
+                bbox_fc = ("#222222" if lc in ("#ffffff", "white")
+                           else "white")
+                bbox = dict(boxstyle="round,pad=0.18", fc=bbox_fc,
+                            ec="none", alpha=0.72 if bbox_fc != "white"
+                            else 0.78)
+            else:
+                bbox = None
             ax.annotate(
                 text, xy=xy, xytext=(x_text, float(y)),
                 ha=ha, va="center", fontsize=6.5 if final else 8,
@@ -1149,7 +1170,8 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
     for i, l in enumerate(model.lanes):
         left, right = model.bounds(i)
         bs = sorted(model.bands.get(i, []), key=lambda b: b["center"])
-        base = [i + 1, labels[i], int(l["marker"]), 0, len(bs),
+        base = [i + 1, labels[i], model.lane_labels.get(i, ""),
+                int(l["marker"]), 0, len(bs),
                 "%.1f" % l["x"], "%.1f" % left, "%.1f" % right]
         kda_vals = model.marker_kda.get(i)
         if kda_vals and len(kda_vals) != len(bs):
@@ -1169,7 +1191,7 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
                 side_str = lab.get("side", "") if lab else ""
                 mw_str = ("1" if lab.get("show_mw") else "0") if lab else ""
                 color_str = lab.get("color", "") if lab else ""
-                data_rows.append(base[:3] + [k + 1, len(bs)] + base[5:] + [
+                data_rows.append(base[:4] + [k + 1, len(bs)] + base[6:] + [
                     "%.1f" % b["top"], "%.1f" % b["bottom"],
                     "%.1f" % b["center"],
                     "%.1f" % b["thick_px"], "%.2f" % b["thick_val"],
@@ -1183,7 +1205,7 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
         else:
             note = ("skipped" if i in model.skipped else
                     ("marker_no_band" if l["marker"] else "not_measured"))
-            data_rows.append(base[:3] + [0, 0] + base[5:] + [
+            data_rows.append(base[:4] + [0, 0] + base[6:] + [
                 "", "", "", "", "", "", "", "", "", "", "", "", "", "",
                 dye_px_str, dye_val_str,
             ] + img_cols + [
@@ -1191,7 +1213,8 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
             ])
 
     header = [
-        "lane_index", "label", "is_marker", "band_index", "band_count",
+        "lane_index", "label", "lane_name", "is_marker",
+        "band_index", "band_count",
         "x_center_px", "x_left_px", "x_right_px",
         "y_top_px", "y_bottom_px", "y_center_px",
         "thickness_px", "thickness_value",
@@ -1477,6 +1500,9 @@ def load_from_csv(csv_path, crop_override=None):
                       in ("1", "True", "true"),
         })
         i = len(model.lanes) - 1
+        lane_name = (first.get("lane_name") or "").strip()
+        if lane_name:
+            model.lane_labels[i] = lane_name
         notes = set((r.get("note") or "").strip() for r in rs)
         if "skipped" in notes:
             model.skipped.add(i)
@@ -1621,6 +1647,8 @@ class MarkerUI:
         self.opts = default_display_options()
         if opts:
             self.opts.update(opts)
+        self.lane_color = "#000000"
+        self.opts["lane_color"] = self.lane_color
         self.selected_uid = None
         self.hover_uid = None
         self._widget_guard = False
@@ -1669,7 +1697,8 @@ class MarkerUI:
             raise RuntimeError("需要 tkinter 和 matplotlib TkAgg 后端才能打开界面")
 
         self.root = tk.Tk()
-        self.root.title("SUEPA - 凝胶标注 - %s" % os.path.basename(src_path))
+        self.root.title("SUEPA %s - 凝胶标注 - %s"
+                        % (__version__, os.path.basename(src_path)))
         try:
             win_w, win_h = 1360, 860
             self.root.update_idletasks()
@@ -1912,6 +1941,44 @@ class MarkerUI:
         self.annot_tab = ttk.Frame(self.notebook, padding=(10, 10))
         self.notebook.add(self.annot_tab, text="条带标注")
 
+        lane_box = ttk.LabelFrame(self.annot_tab, text="泳道名称",
+                                  padding=(8, 6))
+        lane_box.pack(fill=tk.X, pady=(0, 8))
+        lane_row = ttk.Frame(lane_box)
+        lane_row.pack(fill=tk.X)
+        ttk.Label(lane_row, text="泳道序号：").pack(side=tk.LEFT)
+        self.lane_name_var = tk.StringVar()
+        self.lane_name_combo = ttk.Combobox(
+            lane_row, textvariable=self.lane_name_var,
+            state="readonly", width=6)
+        self.lane_name_combo.pack(side=tk.LEFT, padx=4)
+        self.lane_name_combo.bind(
+            "<<ComboboxSelected>>", self._on_lane_name_selected)
+        name_row = ttk.Frame(lane_box)
+        name_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(name_row, text="名称：").pack(side=tk.LEFT)
+        self.lane_name_entry_var = tk.StringVar()
+        ttk.Entry(name_row, textvariable=self.lane_name_entry_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        lane_btns = ttk.Frame(lane_box)
+        lane_btns.pack(fill=tk.X, pady=(4, 0))
+        ttk.Button(lane_btns, text="应用名称",
+                   command=self._apply_lane_name).pack(
+            side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        ttk.Button(lane_btns, text="恢复自动",
+                   command=self._reset_lane_name).pack(
+            side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        lane_color_row = ttk.Frame(lane_box)
+        lane_color_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(lane_color_row, text="名称颜色：").pack(side=tk.LEFT)
+        self.lane_color_var = tk.StringVar(value=self.lane_color)
+        for text, val in (("黑", "#000000"), ("白", "#FFFFFF"),
+                          ("红", "#C00000")):
+            ttk.Radiobutton(
+                lane_color_row, text=text, value=val,
+                variable=self.lane_color_var,
+                command=self._on_lane_color).pack(side=tk.LEFT, padx=3)
+
         dye_box = ttk.LabelFrame(self.annot_tab, text="指示剂前沿",
                                  padding=(8, 6))
         dye_box.pack(fill=tk.X, pady=(0, 8))
@@ -1981,14 +2048,21 @@ class MarkerUI:
         color_row = ttk.Frame(form)
         color_row.pack(fill=tk.X, pady=(2, 0))
         ttk.Label(color_row, text="颜色：").pack(side=tk.LEFT)
+        self.name_color_var = tk.StringVar(value=self.name_color)
+        for text, val in (("黑", "#000000"), ("白", "#FFFFFF"),
+                          ("红", "#C00000")):
+            ttk.Radiobutton(
+                color_row, text=text, value=val,
+                variable=self.name_color_var,
+                command=self._on_name_color).pack(side=tk.LEFT, padx=2)
         self.color_btn = tk.Button(
-            color_row, text="选择…", width=8,
+            color_row, text="自定…", width=6,
             command=self._choose_label_color)
-        self.color_btn.pack(side=tk.LEFT, padx=4)
+        self.color_btn.pack(side=tk.LEFT, padx=2)
         self.color_swatch = tk.Label(
-            color_row, text="  ", width=4, bg=self.name_color,
+            color_row, text="  ", width=3, bg=self.name_color,
             relief="solid", bd=1)
-        self.color_swatch.pack(side=tk.LEFT, padx=4)
+        self.color_swatch.pack(side=tk.LEFT, padx=2)
         btns = ttk.Frame(form)
         btns.pack(fill=tk.X, pady=(6, 0))
         ttk.Button(btns, text="应用名称",
@@ -2138,6 +2212,7 @@ class MarkerUI:
                     ", ".join("%g" % v for v in vals) if vals else "未填"))
         self.marker_status_var.set(
             "；".join(parts) if parts else "还没有 Marker 泳道。")
+        self._refresh_lane_name_ui()
 
     def _on_marker_lane_selected(self, event=None):
         labels = self.model.labels()
@@ -2230,6 +2305,76 @@ class MarkerUI:
         self._update_hud()
         self.redraw()
 
+    # -- 泳道名称 ---------------------------------------------------------
+    def _lane_name_values(self):
+        labels = self.model.labels()
+        return ["%d (%s)" % (i + 1, labels[i]) for i in range(len(labels))]
+
+    def _lane_name_index(self):
+        raw = self.lane_name_var.get().strip()
+        try:
+            return int(raw.split()[0]) - 1
+        except (ValueError, IndexError):
+            return None
+
+    def _refresh_lane_name_ui(self):
+        if not hasattr(self, "lane_name_combo"):
+            return
+        n = len(self.model.lanes)
+        values = self._lane_name_values()
+        self.lane_name_combo["values"] = values
+        idx = self._lane_name_index()
+        if idx is None or not (0 <= idx < n):
+            idx = 0
+        self.lane_name_var.set(values[idx] if values else "")
+        self._on_lane_name_selected()
+
+    def _on_lane_name_selected(self, event=None):
+        idx = self._lane_name_index()
+        if idx is not None and 0 <= idx < len(self.model.lanes):
+            self.lane_name_entry_var.set(self.model.labels()[idx])
+
+    def _apply_lane_name(self):
+        idx = self._lane_name_index()
+        if idx is None:
+            self._msg("先选择一个泳道。")
+            self._update_hud()
+            return
+        if not (0 <= idx < len(self.model.lanes)):
+            self._msg("泳道序号超出范围。")
+            self._update_hud()
+            return
+        text = self.lane_name_entry_var.get().strip()
+        auto = self.model.auto_labels()[idx]
+        if not text or text == auto:
+            self.model.lane_labels.pop(idx, None)
+            self._msg("泳道 %s 已恢复自动编号。" % auto)
+        else:
+            self.model.lane_labels[idx] = text
+            self._msg("泳道 %d 已命名为“%s”。" % (idx + 1, text))
+        self._refresh_lane_name_ui()
+        self._refresh_band_tree()
+        self._refresh_marker_ui()
+        self._update_hud()
+        self.redraw()
+
+    def _reset_lane_name(self):
+        idx = self._lane_name_index()
+        if idx is not None and 0 <= idx < len(self.model.lanes):
+            self.model.lane_labels.pop(idx, None)
+            self._msg("泳道 %s 已恢复自动编号。"
+                      % self.model.auto_labels()[idx])
+        self._refresh_lane_name_ui()
+        self._refresh_band_tree()
+        self._refresh_marker_ui()
+        self._update_hud()
+        self.redraw()
+
+    def _on_lane_color(self):
+        self.lane_color = self.lane_color_var.get() or "#000000"
+        self.opts["lane_color"] = self.lane_color
+        self.redraw()
+
     # -- 条带列表 / 名称表单 ---------------------------------------------
     def _refresh_band_tree(self):
         if not hasattr(self, "band_tree"):
@@ -2283,6 +2428,14 @@ class MarkerUI:
 
     def _set_color_swatch(self, color):
         self.name_color = color or "#000000"
+        try:
+            self.name_color_var.set(self.name_color)
+            self.color_swatch.configure(bg=self.name_color)
+        except Exception:
+            pass
+
+    def _on_name_color(self):
+        self.name_color = self.name_color_var.get() or "#000000"
         try:
             self.color_swatch.configure(bg=self.name_color)
         except Exception:
@@ -2618,6 +2771,7 @@ class MarkerUI:
             return
         if self.model.lanes:
             self.model.lanes.pop()
+            self.model.lane_labels.pop(len(self.model.lanes), None)
             self._msg("已撤销上一条泳道。")
         else:
             self._msg("还没有泳道可撤销。")
@@ -2716,6 +2870,8 @@ class MarkerUI:
         for l in self.model.lanes:
             l["x"] = self.W - l["x"]
         self.model.lanes.reverse()
+        self.model.lane_labels = {n - 1 - i: v
+                                  for i, v in self.model.lane_labels.items()}
         self.model.bands = {n - 1 - i: bs
                             for i, bs in self.model.bands.items()}
         self.model.marker_kda = {n - 1 - i: v
@@ -3149,6 +3305,7 @@ class MarkerUI:
         self._img_y0 = 0.0
         self._save_current_gel()
         self.model.lanes = []
+        self.model.lane_labels = {}
         self.model.bands = {}
         self.model.skipped = set()
         self.model.marker_kda = {}
