@@ -95,7 +95,7 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 import cv2
 import numpy as np
@@ -694,6 +694,7 @@ DISPLAY_OPTIONS = [
     ("marker_distances", "Marker 距离数字", True),
     ("band_names", "条带名称", True),
     ("band_mw", "名称旁分子量", True),
+    ("all_band_mw", "所有条带分子量", True),
     ("labels_inside", "名称在图片内", True),
     ("dye_front", "指示剂前沿", True),
     ("scale_bar", "比例尺", True),
@@ -707,6 +708,7 @@ def default_display_options():
 
 PAPER_OPTIONS = default_display_options()
 PAPER_OPTIONS.update({
+    "all_band_mw": False,
     "lane_dividers": False,
     "ref_line": False,
     "measure_boxes": False,
@@ -720,6 +722,7 @@ PAPER_OPTIONS.update({
 
 MINIMAL_OPTIONS = default_display_options()
 MINIMAL_OPTIONS.update({
+    "all_band_mw": False,
     "lane_dividers": False,
     "ref_line": False,
     "measure_boxes": False,
@@ -901,6 +904,30 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
                     arrowprops=dict(arrowstyle="<->", color="red", lw=0.8,
                                     shrinkA=0, shrinkB=0), zorder=4)
 
+            # 所有非 Marker 条带自动显示计算分子量（可在显示图层关闭）
+            if opts.get("all_band_mw", True) and not l["marker"]:
+                lab = model.band_labels.get(b.get("uid"))
+                named = (lab and opts.get("band_names", True)
+                         and lab.get("show_mw")
+                         and opts.get("band_mw", True))
+                if not named:
+                    est, extrap = model.estimate_kda(b["dist_val"])
+                    if est is not None:
+                        mw_txt = "%s %s %s" % (
+                            "~" if extrap else "≈", format_kda(est),
+                            model.mw_unit)
+                        y_txt = b["top"] - 4
+                        va = "bottom"
+                        if y_txt < 12:
+                            y_txt = b["bottom"] + 4
+                            va = "top"
+                        ax.text(cx, y_txt, mw_txt, color="#0D47A1",
+                                fontsize=5.5 if final else 7,
+                                ha="center", va=va, zorder=7,
+                                bbox=dict(boxstyle="round,pad=0.06",
+                                          fc="white", ec="none",
+                                          alpha=0.75))
+
             show_dist = opts.get("distances", True)
             if l["marker"]:
                 show_dist = show_dist and opts.get("marker_distances", True)
@@ -937,7 +964,7 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
         ax.plot([0, W], [pending_top, pending_top], color="orange",
                 lw=1.0, zorder=5)
 
-    # Marker 分子量标尺（画在靠近边缘的一侧）
+    # Marker 分子量标尺：边缘 Marker 画在图像外侧，中间 Marker 画在泳道旁边
     M = 0.10 * W
     kda_items = []
     for i, l in enumerate(model.lanes):
@@ -945,38 +972,62 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
         vals = model.marker_kda.get(i)
         if not (l["marker"] and vals and len(vals) == len(bs) and bs):
             continue
+        left, right = model.bounds(i)
         if l["x"] <= 0.15 * W:
-            side = "left"
+            side, x_anchor = "left", 0.0
         elif l["x"] >= 0.85 * W:
-            side = "right"
+            side, x_anchor = "right", W
+        elif l["x"] < 0.5 * W:
+            side, x_anchor = "lane_r", right
         else:
-            continue
+            side, x_anchor = "lane_l", left
         for k, b in enumerate(bs):
-            kda_items.append((side, b["center"], vals[k]))
+            kda_items.append((side, x_anchor, b["center"], vals[k]))
 
     fs_kda = 6.5 if final else 8
     if opts.get("marker_ruler", True):
-        for side, y, v in kda_items:
+        unit_labeled = set()
+        for side, x_anchor, y, v in kda_items:
             if side == "left":
                 ax.plot([-0.45 * M, 0], [y, y], color="0.2", lw=0.6,
                         zorder=6)
                 ax.text(-0.52 * M, y, "%g" % v, ha="right", va="center",
                         fontsize=fs_kda, color="black", zorder=6)
-            else:
+            elif side == "right":
                 ax.plot([W, W + 0.45 * M], [y, y], color="0.2", lw=0.6,
                         zorder=6)
                 ax.text(W + 0.52 * M, y, "%g" % v, ha="left", va="center",
                         fontsize=fs_kda, color="black", zorder=6)
-        if kda_items:
-            sides = {s for s, _, _ in kda_items}
-            if "left" in sides:
-                ax.text(-0.52 * M, 10, model.mw_unit, ha="right", va="top",
-                        fontsize=fs_kda, fontweight="bold", color="black",
-                        zorder=6)
-            if "right" in sides:
-                ax.text(W + 0.52 * M, 10, model.mw_unit, ha="left", va="top",
-                        fontsize=fs_kda, fontweight="bold", color="black",
-                        zorder=6)
+            elif side == "lane_r":
+                ax.plot([x_anchor, x_anchor + 0.30 * M], [y, y],
+                        color="0.2", lw=0.6, zorder=6)
+                ax.text(x_anchor + 0.36 * M, y, "%g" % v,
+                        ha="left", va="center", fontsize=fs_kda,
+                        color="black", zorder=8)
+            else:  # lane_l
+                ax.plot([x_anchor - 0.30 * M, x_anchor], [y, y],
+                        color="0.2", lw=0.6, zorder=6)
+                ax.text(x_anchor - 0.36 * M, y, "%g" % v,
+                        ha="right", va="center", fontsize=fs_kda,
+                        color="black", zorder=8)
+            if side not in unit_labeled:
+                unit_labeled.add(side)
+                if side == "left":
+                    ax.text(-0.52 * M, 10, model.mw_unit, ha="right",
+                            va="top", fontsize=fs_kda, fontweight="bold",
+                            color="black", zorder=6)
+                elif side == "right":
+                    ax.text(W + 0.52 * M, 10, model.mw_unit, ha="left",
+                            va="top", fontsize=fs_kda, fontweight="bold",
+                            color="black", zorder=6)
+                elif side == "lane_r":
+                    ax.text(x_anchor + 0.36 * M, 10, model.mw_unit,
+                            ha="left", va="top", fontsize=fs_kda,
+                            color="#444444", zorder=8)
+                else:
+                    ax.text(x_anchor - 0.36 * M, 10, model.mw_unit,
+                            ha="right", va="top", fontsize=fs_kda,
+                            color="#444444", zorder=8)
 
     # 选中 / 悬停的条带（编辑辅助，不参与输出图层开关）
     for uid, color, ls, lw in (
@@ -993,7 +1044,7 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
             fill=False, edgecolor=color, lw=lw, ls=ls, zorder=9))
 
     # 条带名称（箭头标注在图像两侧）
-    ruler_sides = ({s for s, _, _ in kda_items}
+    ruler_sides = ({s for s, _, _, _ in kda_items}
                    if opts.get("marker_ruler", True) else set())
     lab_left, lab_right = draw_band_labels(
         ax, model, opts, final, ruler_sides)
@@ -1017,9 +1068,9 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
                               ec="none", alpha=0.8))
 
     left_m = (M if (opts.get("marker_ruler", True)
-                    and any(s == "left" for s, _, _ in kda_items)) else 0.0)
+                    and any(s == "left" for s, _, _, _ in kda_items)) else 0.0)
     right_m = (M if (opts.get("marker_ruler", True)
-                     and any(s == "right" for s, _, _ in kda_items)) else 0.0)
+                     and any(s == "right" for s, _, _, _ in kda_items)) else 0.0)
     left_m = max(left_m, lab_left)
     right_m = max(right_m, lab_right)
     if final:
