@@ -15,7 +15,7 @@ image plus CSV tables.
 
 > **Name:** SUEPA = **S**implified **U**nified **E**lectrophoresis **P**hoto **A**nnotator.
 > 中文：SUEPA 凝胶电泳照片标注器。  
-> **Version:** 0.3.0
+> **Version:** 0.4.0
 
 ## 功能
 
@@ -28,8 +28,8 @@ image plus CSV tables.
   `si-NC`、`TGF-β`）并应用；也可随时恢复 `1、2… / M` 自动编号。
 - **距离与厚度**：以加样参考线为基准，输出条带中心距离和厚度（mm 或 px）。
 - **Marker 分子量**：在 “Marker / 定量” 页选择泳道、设为/取消 Marker、
-  按条带从上到下输入 kDa 并应用。
-- **标准曲线**：对 Marker 的距离–log10(kDa) 做线性拟合，显示方程与 R²；
+  选择单位 **kDa（蛋白）或 bp（核酸）**，按条带从上到下输入数值并应用。
+- **标准曲线**：对 Marker 的距离–log10(分子量) 做线性拟合，显示方程与 R²；
   同时给出全局拟合分子量和分段插值分子量（超出 Marker 范围的拟合值标 `~`）。
 - **条带名称**：条带列表点选 + 名称表单；文字/箭头可用 **黑 / 白 / 红** 预设，
   也可自定义颜色；可显示或不显示计算分子量、标注在左侧/右侧/自动；
@@ -68,11 +68,13 @@ image plus CSV tables.
     `应用名称` / `删除名称`；`图上点选` 可直接在画布上点条带，
     选中后自动填入表单。
 - **Marker / 定量**：
+  - **单位**：可选 **kDa**（蛋白）或 **bp**（核酸）；切换后标尺、条带名称、
+    表格列和 CSV 都使用该单位。
   - **Marker 分子量**：选择泳道 → `设为/取消 Marker` → 按从上到下填写
-    该泳道各条带的 kDa（逗号分隔）→ `应用分子量`；`清除` 可清空。
-  - 自动做 Marker 距离–log10(kDa) 线性拟合，显示方程和 R²。
+    该泳道各条带的数值（逗号分隔）→ `应用分子量`；`清除` 可清空。
+  - 自动做 Marker 距离–log10(分子量) 线性拟合，显示方程和 R²。
   - `打开标准曲线与定量表` 弹出窗口：左边是拟合图，右边是方程/R²，
-    下方表格给出每条带的**拟合 kDa、插值 kDa、平均灰度、最小/最大、背景、
+    下方表格给出每条带的**拟合/插值分子量、平均灰度、最小/最大、背景、
     净信号、面积**。
   - `导出定量 CSV` 可单独保存这张表。
 - **输出**：保存 PNG / CSV、适应窗口、关闭窗口。
@@ -110,12 +112,38 @@ python suepa.py
 8. `保存 PNG / CSV` 或按 `q` 保存；保存后仍可切回编辑或调整图层再保存。
    再按 `q` / `Enter` 或点 `关闭窗口` 退出。
 
+## 继续编辑已有结果
+
+`保存 PNG / CSV` 会生成两个需要配套保存的文件：
+
+- `<前缀>_lane_measurements.csv`：泳道、条带、Marker 分子量、名称、颜色、单位等
+- `<前缀>_gel_flipped.png` 或 `<前缀>_gel.png`：对应的凝胶图
+
+两者放在**同一文件夹**。继续编辑有两种方式：
+
+1. **界面**：打开 SUEPA → **图片处理** → **打开已有标注继续编辑（CSV）** →
+   选择 `*_lane_measurements.csv`。程序会自动找同目录的凝胶图，恢复所有标注。
+2. **命令行**：
+
+   ```bash
+   python suePA.py --from-csv 4-8_Merge_lane_measurements.csv --edit
+   ```
+
+载入后停在测量条带步骤，可直接改泳道名、条带、Marker 分子量、名称/颜色和
+指示剂前沿；改完点 `保存 PNG / CSV` 或按 `q`。
+
+![继续编辑已有结果](docs/reopen.png)
+
+> 如果关闭程序前没有保存，就没有 CSV 可以恢复；CSV 和对应凝胶图不要分开移动。
+
 ## Marker、标准曲线与灰度
+
+![Marker 单位与标准曲线](docs/marker_tab.png)
 
 1. 先在 ③ 测量条带步骤里，把 Marker 泳道的每一条带都测出来。
 2. 打开 **Marker / 定量**，选择 Marker 泳道，按从上到下的顺序输入 kDa。
    输入数量必须等于该泳道条带数。
-3. 标准曲线使用所有 Marker 点做 `log10(kDa) – 距离` 线性拟合：
+3. 标准曲线使用所有 Marker 点做 `log10(分子量) – 距离` 线性拟合：
    - `拟合 kDa`：由全局拟合线计算；
    - `插值 kDa`：由相邻 Marker 分段对数线性插值；
    - 超出 Marker 距离范围的拟合值带 `~`。
@@ -131,7 +159,7 @@ python suepa.py
 | 左键 | 设定参考线 / 添加泳道中心 / 点条带上下边缘 / 命名模式点条带 |
 | `Enter` / `n` | 完成当前泳道，进入下一条（最后一条不会自动保存） |
 | `m` | 当前泳道设为 / 取消 Marker |
-| `k` | 输入当前 Marker 各条带的分子量（kDa） |
+| `k` | 输入当前 Marker 各条带的分子量（kDa 或 bp） |
 | `l` | 进入 / 退出条带命名模式 |
 | `Delete` | 命名模式下删除所选条带的名称 |
 | `s` | 跳过当前泳道（无可见条带） |
@@ -164,6 +192,7 @@ python suepa.py --demo           # 无交互生成示例标注图
 | `--demo` | 无交互，用预设示例生成标注图 |
 | `--mm-per-px` | 覆盖比例（mm/像素） |
 | `--marker-kda` | Marker 分子量，按从上到下逗号分隔 |
+| `--mw-unit` | 分子量单位：`kDa`（蛋白，默认）或 `bp`（核酸） |
 | `--from-csv` | 从已有 `*_lane_measurements.csv` 还原并重绘 |
 | `--edit` | 配合 `--from-csv`：打开交互窗口继续编辑 |
 | `--dye-front-mm` / `--dye-front-px` | 给已有结果补标指示剂前沿 |
@@ -186,12 +215,13 @@ x_center_px, x_left_px, x_right_px, y_top_px, y_bottom_px, y_center_px,
 thickness_px, thickness_value, distance_px, distance_value, marker_kda,
 estimated_kda, mw_extrapolated, band_name, label_side, label_show_mw,
 label_color, dye_front_px, dye_front_value, img_x0_px, img_y0_px,
-img_w_px, img_h_px, unit, note`
+img_w_px, img_h_px, unit, mw_unit, note`
 
 - `label`：渲染用泳道名（手动名优先，否则自动编号）。
 - `lane_name`：手动泳道名；空表示使用自动编号，`--from-csv` 会恢复。
-- `marker_kda`：Marker 泳道手工输入的分子量。
+- `marker_kda`：Marker 泳道手工输入的分子量；单位见 `mw_unit`。
 - `estimated_kda`：分段插值得到的表观分子量；`mw_extrapolated=1` 表示外推。
+- `unit`：距离单位（mm / px）；`mw_unit`：分子量单位（kDa / bp）。
 - `band_name` / `label_side` / `label_show_mw` / `label_color`：条带名称标注，
   包括文字与箭头颜色，`--from-csv` 会恢复。
 - `img_*`：应用内裁剪区域，用于下次精确还原。
@@ -241,6 +271,15 @@ LICENSE                 MIT
   像素的中位数。
 
 ## 更新记录
+
+### 0.4.0 — 2026-12-06
+
+- Marker 分子量单位可选 **kDa**（蛋白）或 **bp**（核酸）；标尺、条带名称、
+  标准曲线、定量表和 CSV 都跟随该单位。
+- 新增 **图片处理 → 打开已有标注继续编辑（CSV）**，可在界面里恢复
+  `*_lane_measurements.csv` + 对应凝胶图后继续编辑。
+- CSV 新增 `mw_unit` 列；`--mw-unit` 可在命令行指定单位。
+- README 增加“继续编辑已有结果”说明。
 
 ### 0.3.0 — 2026-12-06
 

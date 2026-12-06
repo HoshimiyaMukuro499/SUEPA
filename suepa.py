@@ -11,9 +11,9 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
   2. 从左到右点击泳道中心，自动编号；任意泳道都可以按 m 设为 / 取消 Marker；
   3. 点击条带上、下边缘，计算条带中心到加样参考线的距离与条带厚度；
      Marker 泳道可连续测量任意多条带，按 Enter / n 结束本泳道；
-  4. 按 k 可为 Marker 泳道输入各条带的相对分子质量（kDa），
-     在图片最左/最右侧自动生成 kDa 标尺（仅用于靠近边缘的 Marker 泳道）；
-  5. 由 Marker 的距离–kDa 关系自动换算其余条带的表观分子量
+  4. 按 k 可为 Marker 泳道输入各条带的分子量（kDa 或 bp），
+     在图片最左/最右侧自动生成分子量标尺（仅用于靠近边缘的 Marker 泳道）；
+  5. 由 Marker 的距离–分子量关系自动换算其余条带的表观分子量
      （范围内分段对数线性插值，范围外全局线性外推）；
   6. 按 l 进入命名模式：点击条带后输入名称，可勾选是否显示计算分子量，
      并选择标注在图像左侧、右侧或就近一侧；
@@ -32,7 +32,7 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
     python suepa.py --manual-corners # 手动点四角（隐含 --rectify）
     python suepa.py --demo           # 无交互，用预设示例看输出效果
 
-    # 给已有测量结果补加 kDa 标尺（不用重新点泳道/条带）：
+    # 给已有测量结果补加分子量标尺（不用重新点泳道/条带）：
     python suepa.py --from-csv 4-8_Merge_lane_measurements.csv \
         --marker-kda "180,130,100,70,55,40,35"
 
@@ -47,7 +47,7 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
                泳道步骤：结束添加，进入条带测量；
                条带步骤：完成当前泳道，进入下一条（最后一条不会自动保存）
     m          把当前（或最后添加的）泳道设为 / 取消 Marker
-    k          为当前 Marker 泳道输入各条带的相对分子质量（kDa）
+    k          为当前 Marker 泳道输入各条带的分子量（kDa 或 bp）
     s          跳过当前泳道（无可见条带）
     b          上一条泳道
     z          撤销当前泳道最后添加的一条带
@@ -76,12 +76,12 @@ CSV 列：
     distance_px, distance_value, marker_kda,
     estimated_kda, mw_extrapolated, band_name, label_side, label_show_mw,
     label_color, dye_front_px, dye_front_value,
-    img_x0_px, img_y0_px, img_w_px, img_h_px, unit, note
+    img_x0_px, img_y0_px, img_w_px, img_h_px, unit, mw_unit, note
     （img_* 记录应用内裁剪区域，--from-csv/--edit 时据此精确复位）
 
     同一泳道有多条带时，band_index 按从上到下的顺序编号；
     thickness_value / distance_value 的单位由 unit 列给出（通常为 mm）；
-    marker_kda 为该条带对应的分子量（kDa），仅 Marker 泳道填写；
+    marker_kda 为该条带对应的分子量（单位见 mw_unit），仅 Marker 泳道填写；
     estimated_kda 为由 Marker 换算出的表观分子量，mw_extrapolated=1 表示
     超出 Marker 覆盖范围、由全局拟合外推；lane_name 是手动泳道名（空表示
     自动编号）；band_name / label_side / label_show_mw / label_color 记录
@@ -95,7 +95,7 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 import cv2
 import numpy as np
@@ -418,7 +418,8 @@ class GelModel:
         self.lanes = []             # [{'x': float, 'marker': bool}, ...]
         self.bands = {}             # lane_index -> [band, ...]
         self.skipped = set()        # 明确标记为“无条带”的泳道
-        self.marker_kda = {}        # lane_index -> [kDa, ...]，与条带从上到下对应
+        self.marker_kda = {}        # lane_index -> [分子量, ...]，单位见 mw_unit
+        self.mw_unit = "kDa"        # "kDa"（蛋白）或 "bp"（核酸）
         self.band_labels = {}       # band_uid -> 名称标注
         self.lane_labels = {}       # lane_index -> 手动泳道名（空表示用自动编号）
         self._next_uid = 1
@@ -664,8 +665,9 @@ def apply_kda_values(model, text, quiet=False, only_missing=False):
             applied += 1
     if not quiet:
         if applied:
-            print("已为 %d 个 Marker 泳道设置分子量：%s kDa"
-                  % (applied, ", ".join("%g" % v for v in vals)))
+            print("已为 %d 个 Marker 泳道设置分子量：%s %s"
+                  % (applied, ", ".join("%g" % v for v in vals),
+                     model.mw_unit))
         else:
             counts = ["%s:%d 条" % (model.labels()[i],
                                     len(model.bands.get(i, [])))
@@ -688,7 +690,7 @@ DISPLAY_OPTIONS = [
     ("measure_boxes", "测量框", True),
     ("measure_arrows", "测量箭头", True),
     ("distances", "距离数字", True),
-    ("marker_ruler", "Marker kDa 标尺", True),
+    ("marker_ruler", "Marker 分子量标尺", True),
     ("marker_distances", "Marker 距离数字", True),
     ("band_names", "条带名称", True),
     ("band_mw", "名称旁分子量", True),
@@ -968,11 +970,11 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
         if kda_items:
             sides = {s for s, _, _ in kda_items}
             if "left" in sides:
-                ax.text(-0.52 * M, 10, "kDa", ha="right", va="top",
+                ax.text(-0.52 * M, 10, model.mw_unit, ha="right", va="top",
                         fontsize=fs_kda, fontweight="bold", color="black",
                         zorder=6)
             if "right" in sides:
-                ax.text(W + 0.52 * M, 10, "kDa", ha="left", va="top",
+                ax.text(W + 0.52 * M, 10, model.mw_unit, ha="left", va="top",
                         fontsize=fs_kda, fontweight="bold", color="black",
                         zorder=6)
 
@@ -1095,7 +1097,7 @@ def draw_band_labels(ax, model, opts, final, ruler_sides):
                     lab.get("text", ""), 18).split("\n")[0]
                 max_chars = max(max_chars, len(first))
                 if opts.get("band_mw", True) and lab.get("show_mw"):
-                    max_chars = max(max_chars, len("~ 00.0 kDa"))
+                    max_chars = max(max_chars, len("~ 00.0 " + model.mw_unit))
             text_w = min(0.30 * W, 0.011 * W * max_chars + 0.03 * W)
             margins[side] = base + text_w
 
@@ -1106,8 +1108,9 @@ def draw_band_labels(ax, model, opts, final, ruler_sides):
             if opts.get("band_mw", True) and lab.get("show_mw"):
                 kda, extrap = model.estimate_kda(b["dist_val"])
                 if kda is not None:
-                    text += "\n%s %s kDa" % (
-                        "~" if extrap else "≈", format_kda(kda))
+                    text += "\n%s %s %s" % (
+                        "~" if extrap else "≈", format_kda(kda),
+                        model.mw_unit)
             color = (lab.get("color") or "black")
             if inside:
                 lc = color.lower()
@@ -1199,7 +1202,7 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
                     kda_str, est_str, extrap_str, name_str, side_str,
                     mw_str, color_str,
                     dye_px_str, dye_val_str] + img_cols + [
-                    model.unit, "ok",
+                    model.unit, model.mw_unit, "ok",
                 ])
                 n_band += 1
         else:
@@ -1209,7 +1212,7 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
                 "", "", "", "", "", "", "", "", "", "", "", "", "", "",
                 dye_px_str, dye_val_str,
             ] + img_cols + [
-                model.unit, note,
+                model.unit, model.mw_unit, note,
             ])
 
     header = [
@@ -1223,7 +1226,7 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
         "label_show_mw", "label_color",
         "dye_front_px", "dye_front_value",
         "img_x0_px", "img_y0_px", "img_w_px", "img_h_px",
-        "unit", "note",
+        "unit", "mw_unit", "note",
     ]
     for path in (csv_path,
                  os.path.join(BASE, out_prefix + "_lane_measurements_alt.csv")):
@@ -1247,8 +1250,8 @@ def save_outputs(rgb_bgr, model, out_prefix, opts=None):
     print("  " + csv_path)
     print("\n测量结果（%d 条带，单位 %s）：" % (n_band, model.unit))
     print("  %-5s %-6s %6s %10s %10s %8s %10s %-16s" %
-          ("lane", "type", "#band", "dist", "thick", "kDa", "est_kDa",
-           "name"))
+          ("lane", "type", "#band", "dist", "thick",
+           model.mw_unit, "est_" + model.mw_unit, "name"))
     for i, l in enumerate(model.lanes):
         bs = sorted(model.bands.get(i, []), key=lambda b: b["center"])
         typ = "Marker" if l["marker"] else "sample"
@@ -1490,6 +1493,10 @@ def load_from_csv(csv_path, crop_override=None):
               % (W, H, x0, x1, y0, y1))
 
     model = GelModel(W, scale, unit)
+    mw_unit = (rows[0].get("mw_unit") or "kDa").strip()
+    if mw_unit not in ("kDa", "bp"):
+        mw_unit = "kDa"
+    model.mw_unit = mw_unit
     model.crop_rect = crop
     for li in sorted(grouped):
         rs = grouped[li]
@@ -1595,7 +1602,7 @@ HELP_TEXT = """SUEPA 操作说明
 Enter / n：完成当前泳道，进入下一条
            最后一条泳道不会再自动保存，确认后按 q
 m：把当前泳道设为 / 取消 Marker
-k：输入当前 Marker 泳道各条带的分子量（kDa）
+k：输入当前 Marker 泳道各条带的分子量（kDa 或 bp）
    保存（q）时也会自动询问尚未填写的边缘 Marker
 l：进入 / 退出条带命名模式
 Delete：命名模式下删除所选条带的名称
@@ -1617,8 +1624,8 @@ h / ?：关闭本说明
                删除条带（点选）、重设参考线；返回编辑
   条带标注：指示剂前沿（点击/删除/按距离输入）；
             条带列表（点行选中，填名称、侧别、是否显示分子量）
-  Marker / 定量：选泳道、设为/取消 Marker、输入各条带 kDa；
-            标准曲线（距离–log10 kDa 拟合）、拟合/插值分子量、
+  Marker / 定量：选泳道、设为/取消 Marker、输入各条带 kDa 或 bp；
+            标准曲线（距离–log10(分子量) 拟合）、拟合/插值分子量、
             条带灰度（平均/最小/最大/背景/净信号/面积）
   输出：保存 PNG/CSV、适应窗口、关闭
 所有操作都有按钮；键盘快捷键仍可用。Marker 可连续测多条带。"""
@@ -1864,9 +1871,14 @@ class MarkerUI:
         ttk.Separator(self.image_tab).pack(fill=tk.X, pady=8)
         ttk.Button(self.image_tab, text="水平翻转图片",
                    command=self._ui_flip_image).pack(fill=tk.X, pady=3)
+        ttk.Separator(self.image_tab).pack(fill=tk.X, pady=8)
+        ttk.Button(self.image_tab, text="打开已有标注继续编辑（CSV）",
+                   command=self._ui_open_saved).pack(fill=tk.X, pady=3)
         ttk.Label(self.image_tab,
                   text="裁剪：点“裁剪（框选）”后拖矩形，再点“应用裁剪”。\n"
-                       "翻转会镜像泳道并重新从左到右编号。",
+                       "翻转会镜像泳道并重新从左到右编号。\n"
+                       "继续编辑：选择 *_lane_measurements.csv；"
+                       "同文件夹需有对应的 _gel_flipped.png 或 _gel.png。",
                   style="Hint.TLabel", wraplength=240,
                   justify=tk.LEFT).pack(fill=tk.X, pady=(8, 0))
 
@@ -2011,7 +2023,7 @@ class MarkerUI:
             band_box, columns=cols, show="headings", height=8,
             selectmode="browse")
         for c, text, width in zip(
-                cols, ("泳道", "#", "距/mm", "kDa", "名称"),
+                cols, ("泳道", "#", "距/mm", self.model.mw_unit, "名称"),
                 (48, 32, 62, 52, 90)):
             self.band_tree.heading(c, text=text)
             self.band_tree.column(c, width=width, anchor="center",
@@ -2096,8 +2108,19 @@ class MarkerUI:
         ttk.Button(row_lane, text="设为/取消 Marker",
                    command=self._toggle_marker_lane).pack(
             side=tk.LEFT, padx=2)
-        ttk.Label(marker_box, text="kDa（从上到下，逗号分隔）：").pack(
-            anchor="w", pady=(4, 0))
+        unit_row = ttk.Frame(marker_box)
+        unit_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(unit_row, text="单位：").pack(side=tk.LEFT)
+        self.mw_unit_var = tk.StringVar(value=self.model.mw_unit)
+        for text in ("kDa", "bp"):
+            ttk.Radiobutton(
+                unit_row, text=text, value=text,
+                variable=self.mw_unit_var,
+                command=self._on_mw_unit).pack(side=tk.LEFT, padx=4)
+        self.marker_mw_label = ttk.Label(
+            marker_box,
+            text="分子量（%s，从上到下，逗号分隔）：" % self.model.mw_unit)
+        self.marker_mw_label.pack(anchor="w", pady=(4, 0))
         self.marker_kda_var = tk.StringVar()
         ttk.Entry(marker_box, textvariable=self.marker_kda_var).pack(
             fill=tk.X, pady=(2, 0))
@@ -2128,7 +2151,7 @@ class MarkerUI:
                    command=self._refresh_quant_summary).pack(
             fill=tk.X, pady=3)
         ttk.Label(self.quant_tab,
-                  text="标准曲线：Marker 距离–log10(kDa) 线性拟合；\n"
+                  text="标准曲线：Marker 距离–log10(分子量) 线性拟合；\n"
                        "定量表同时给出拟合/插值分子量与条带灰度。",
                   style="Hint.TLabel", wraplength=280,
                   justify=tk.LEFT).pack(fill=tk.X, pady=(8, 0))
@@ -2214,6 +2237,22 @@ class MarkerUI:
             "；".join(parts) if parts else "还没有 Marker 泳道。")
         self._refresh_lane_name_ui()
 
+    def _on_mw_unit(self):
+        unit = self.mw_unit_var.get()
+        if unit not in ("kDa", "bp"):
+            unit = "kDa"
+        self.model.mw_unit = unit
+        try:
+            self.marker_mw_label.configure(
+                text="分子量（%s，从上到下，逗号分隔）：" % unit)
+            self.band_tree.heading("kda", text=unit)
+        except Exception:
+            pass
+        self._refresh_band_tree()
+        self._refresh_quant_summary()
+        self._update_hud()
+        self.redraw()
+
     def _on_marker_lane_selected(self, event=None):
         labels = self.model.labels()
         label = self.marker_lane_var.get()
@@ -2282,9 +2321,10 @@ class MarkerUI:
             self._msg("分子量必须为正数，且数量要与条带数一致。")
             self._update_hud()
             return
-        self._msg("已为泳道 %s 设置 %d 个分子量：%s kDa。"
+        self._msg("已为泳道 %s 设置 %d 个分子量：%s %s。"
                   % (self.model.labels()[idx], len(vals),
-                     ", ".join("%g" % v for v in vals)))
+                     ", ".join("%g" % v for v in vals),
+                     self.model.mw_unit))
         self._refresh_band_tree()
         self._refresh_marker_ui()
         self._refresh_quant_summary()
@@ -2561,10 +2601,10 @@ class MarkerUI:
                 "Marker 不足（至少 2 条），无法拟合标准曲线。")
         else:
             self.quant_summary_var.set(
-                "Marker %d 点\nlog10(MW) = %.4f %+.4f·d\nR² = %.4f\n"
+                "Marker %d 点\nlog10(%s) = %.4f %+.4f·d\nR² = %.4f\n"
                 "条带数：%d（灰度已计算）"
-                % (fit["n"], fit["intercept"], fit["slope"],
-                   fit["r2"], len(rows)))
+                % (fit["n"], self.model.mw_unit, fit["intercept"],
+                   fit["slope"], fit["r2"], len(rows)))
         if getattr(self, "quant_window", None) is not None:
             self._refresh_quant_window()
 
@@ -2614,7 +2654,8 @@ class MarkerUI:
                 "max", "bg", "signal", "area")
         self.quant_tree = ttk.Treeview(
             table_frame, columns=cols, show="headings", height=12)
-        heads = ("泳道", "带#", "距/mm", "拟合 kDa", "插值 kDa",
+        heads = ("泳道", "带#", "距/mm", "拟合 %s" % self.model.mw_unit,
+                 "插值 %s" % self.model.mw_unit,
                  "平均灰度", "最小", "最大", "背景", "净信号", "面积")
         widths = (55, 45, 70, 80, 80, 80, 60, 60, 60, 70, 70)
         for c, text, width in zip(cols, heads, widths):
@@ -2658,14 +2699,14 @@ class MarkerUI:
             ax.plot(xx, fit["slope"] * xx + fit["intercept"],
                     color="#1565C0", lw=1.5, label="fit")
             ax.set_xlabel("distance / mm")
-            ax.set_ylabel("log10(MW / kDa)")
+            ax.set_ylabel("log10(MW / %s)" % self.model.mw_unit)
             ax.set_title("R² = %.4f" % fit["r2"])
             ax.legend()
             ax.grid(alpha=0.3)
             self.quant_text_var.set(
-                "Marker %d 点\nlog10(MW) = %.4f %+.4f·d\nR² = %.4f"
-                % (fit["n"], fit["intercept"], fit["slope"],
-                   fit["r2"]))
+                "Marker %d 点\nlog10(%s) = %.4f %+.4f·d\nR² = %.4f"
+                % (fit["n"], self.model.mw_unit, fit["intercept"],
+                   fit["slope"], fit["r2"]))
         else:
             ax.text(0.5, 0.5, "Marker 不足（至少 2 条）",
                     ha="center", va="center", transform=ax.transAxes)
@@ -2677,6 +2718,11 @@ class MarkerUI:
             pass
         self.quant_canvas.draw_idle()
         tree = self.quant_tree
+        try:
+            tree.heading("fit", text="拟合 %s" % self.model.mw_unit)
+            tree.heading("piece", text="插值 %s" % self.model.mw_unit)
+        except Exception:
+            pass
         tree.delete(*tree.get_children())
         for r in rows:
             g = r["gray"]
@@ -2704,7 +2750,7 @@ class MarkerUI:
                             "fit_kda", "fit_extrapolated", "piecewise_kda",
                             "gray_mean", "gray_min", "gray_max",
                             "gray_bg", "gray_signal", "gray_area",
-                            "band_name", "unit"])
+                            "band_name", "unit", "mw_unit"])
                 for r in rows:
                     g = r["gray"]
                     w.writerow([
@@ -2718,7 +2764,7 @@ class MarkerUI:
                         ("%.2f" % g["bg"]) if g else "",
                         ("%.2f" % g["signal"]) if g else "",
                         str(g["area"]) if g else "",
-                        r["name"], self.model.unit,
+                        r["name"], self.model.unit, self.model.mw_unit,
                     ])
             self._msg("已导出定量表：%s" % path)
         except Exception as e:
@@ -2864,6 +2910,74 @@ class MarkerUI:
         except Exception as e:
             print("保存当前凝胶图失败:", e)
 
+    def _ui_open_saved(self):
+        try:
+            from tkinter import filedialog
+        except Exception:
+            self._msg("当前环境不支持文件对话框。")
+            self._update_hud()
+            return
+        path = filedialog.askopenfilename(
+            title="选择已保存的测量 CSV",
+            initialdir=BASE,
+            filetypes=[("SUEPA measurements",
+                        "*_lane_measurements.csv"),
+                       ("CSV", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            model, color, prefix = load_from_csv(path)
+        except SystemExit as e:
+            self._msg("无法载入：%s" % e)
+            self._update_hud()
+            return
+        except Exception as e:
+            self._msg("无法载入：%s" % e)
+            self._update_hud()
+            return
+        self.model = model
+        self.rgb = color
+        self.H, self.W = color.shape[:2]
+        self.out_prefix = prefix
+        self.src_path = path
+        self.state = "bands"
+        self.cur = 0
+        self.pending_top = None
+        self.hover = -1
+        self.hover_uid = None
+        self.selected_uid = None
+        self.saved = False
+        self._kda_prompted = False
+        self._state_before_names = None
+        self._state_before_delete = None
+        self._state_before_crop = None
+        self._state_before_dye = None
+        self.crop_start = None
+        self.crop_rect = None
+        rect = getattr(self.model, "crop_rect", None)
+        self._img_x0 = float(rect[0]) if rect else 0.0
+        self._img_y0 = float(rect[1]) if rect else 0.0
+        self._view_margin = 0.10 * self.W
+        try:
+            self.mw_unit_var.set(self.model.mw_unit)
+            self.marker_mw_label.configure(
+                text="分子量（%s，从上到下，逗号分隔）："
+                     % self.model.mw_unit)
+            self.band_tree.heading("kda", text=self.model.mw_unit)
+            self.root.title("SUEPA %s - 凝胶标注 - %s"
+                            % (__version__, os.path.basename(path)))
+        except Exception:
+            pass
+        self.fit_view()
+        self._refresh_band_tree()
+        self._refresh_marker_ui()
+        self._refresh_lane_name_ui()
+        self._refresh_quant_summary()
+        self._update_hud()
+        self.redraw()
+        self._msg("已载入已有标注：%s；修改后点“保存 PNG / CSV”。"
+                  % os.path.basename(path))
+
     def _ui_flip_image(self):
         n = len(self.model.lanes)
         self.rgb = np.ascontiguousarray(self.rgb[:, ::-1])
@@ -3005,9 +3119,9 @@ class MarkerUI:
         existing = self.model.band_labels.get(uid)
         kda, extrap = self.model.estimate_kda(band["dist_val"])
         if kda is not None:
-            mw_text = "%s %s kDa%s" % (
+            mw_text = "%s %s %s%s" % (
                 "~" if extrap else "≈", format_kda(kda),
-                "（外推）" if extrap else "")
+                self.model.mw_unit, "（外推）" if extrap else "")
         else:
             mw_text = ""
         side = (existing.get("side") if existing
@@ -3043,8 +3157,9 @@ class MarkerUI:
         }
         mw_note = ""
         if self.model.band_labels[uid]["show_mw"]:
-            mw_note = "，%s %s kDa" % (
-                "~" if extrap else "≈", format_kda(kda))
+            mw_note = "，%s %s %s" % (
+                "~" if extrap else "≈", format_kda(kda),
+                self.model.mw_unit)
         self._msg("已标注“%s”（%s侧%s）。" % (
             res["name"], "左" if side == "left" else "右", mw_note))
         self.fit_view()
@@ -3198,7 +3313,8 @@ class MarkerUI:
         if self.cur == total - 1:
             extra += "；已是最后一条，q 保存退出"
         if n:
-            k_hint = "按 k 输入分子量（kDa）；" if lane["marker"] else ""
+            k_hint = ("按 k 输入分子量（%s）；" % self.model.mw_unit
+                      if lane["marker"] else "")
             return ("第 3 步：泳道 %s%s 已测 %d 条；继续点条带上边缘；%s%s"
                     % (label, tag, n, k_hint, extra))
         return ("第 3 步：泳道 %s%s（第 %d/%d 条）——点击最粗条带的上边缘；"
@@ -3403,9 +3519,9 @@ class MarkerUI:
             initial = ", ".join("%g" % v for v in self.model.marker_kda[self.cur])
         text = self._ask_dialog(
             "Marker 相对分子质量",
-            "%s按从上到下的顺序输入 %d 个分子量（kDa），用逗号或空格分隔。\n"
+            "%s按从上到下的顺序输入 %d 个分子量（%s），用逗号或空格分隔。\n"
             "当前泳道 %s，共 %d 条带；留空或取消则跳过。"
-            % (note, n, self._cur_label(), n),
+            % (note, n, self.model.mw_unit, self._cur_label(), n),
             initial)
         if text is None or not text.strip():
             return
@@ -3421,12 +3537,13 @@ class MarkerUI:
         if not self.model.set_marker_kda(self.cur, vals):
             self._msg("分子量必须为正数，且数量要与条带数一致。")
             return
-        self._msg("已为泳道 %s 的 %d 条带设置分子量：%s kDa；"
-                  "标注图会在最%s侧生成 kDa 标尺。"
+        self._msg("已为泳道 %s 的 %d 条带设置分子量：%s %s；"
+                  "标注图会在最%s侧生成 %s 标尺。"
                   % (self._cur_label(), n,
                      ", ".join("%g" % v for v in vals),
+                     self.model.mw_unit,
                      "左" if self.model.lanes[self.cur]["x"] < self.W / 2
-                     else "右"))
+                     else "右", self.model.mw_unit))
         self._refresh_band_tree()
         self._refresh_quant_summary()
         self.redraw()
@@ -3903,9 +4020,10 @@ class MarkerUI:
 # ----------------------------------------------------------------------------
 # 无交互示例
 # ----------------------------------------------------------------------------
-def run_demo(rgb_bgr, scale, unit, out_prefix, opts=None):
+def run_demo(rgb_bgr, scale, unit, out_prefix, opts=None, mw_unit="kDa"):
     H, W = rgb_bgr.shape[:2]
     model = GelModel(W, scale, unit)
+    model.mw_unit = mw_unit
     model.ref_y = 0.0
 
     centers = [50, 150, 250, 350, 450, 550,
@@ -3970,8 +4088,10 @@ def main():
     ap.add_argument("--no-flip", action="store_true",
                     help="（兼容旧参数）不水平翻转；现在本来就是默认行为")
     ap.add_argument("--marker-kda", default=None,
-                    help="Marker 分子量（kDa），按从上到下用逗号分隔，"
-                         "如 180,130,100,70,55,40,35")
+                    help="Marker 分子量，按从上到下用逗号分隔；"
+                         "单位由 --mw-unit 决定（kDa 或 bp）")
+    ap.add_argument("--mw-unit", choices=("kDa", "bp"), default=None,
+                    help="Marker 分子量单位：kDa（蛋白，默认）或 bp（核酸）")
     ap.add_argument("--from-csv", default=None,
                     help="从已有的 *_lane_measurements.csv 还原并重绘，"
                          "默认不再交互（通常配合 --marker-kda）")
@@ -4008,6 +4128,8 @@ def main():
                                          crop_override=crop_override)
         if args.out_prefix:
             prefix = args.out_prefix
+        if args.mw_unit:
+            model.mw_unit = args.mw_unit
         if args.marker_kda:
             apply_kda_values(model, args.marker_kda)
         elif any(model.marker_kda.values()):
@@ -4091,10 +4213,12 @@ def main():
           % (c.shape[1], c.shape[0], scale, unit))
 
     if args.demo:
-        run_demo(c, scale, unit, prefix, opts=init_opts)
+        run_demo(c, scale, unit, prefix, opts=init_opts,
+                 mw_unit=args.mw_unit or "kDa")
         return
 
     model = GelModel(c.shape[1], scale, unit)
+    model.mw_unit = args.mw_unit or "kDa"
     MarkerUI(c, model, prefix, src, kda_arg=args.marker_kda,
              dye_front_px=args.dye_front_px,
              dye_front_mm=args.dye_front_mm,
