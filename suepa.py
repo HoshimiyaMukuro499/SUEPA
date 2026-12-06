@@ -95,7 +95,7 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 
 import cv2
 import numpy as np
@@ -925,9 +925,8 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
                             y_txt = b["bottom"] + 4
                             va = "top"
                         ax.text(cx, y_txt, mw_txt, color="#0D47A1",
-                                fontsize=(max(5.0, band_fs - 1.0)
-                                          if final
-                                          else max(6.0, band_fs)),
+                                fontsize=(band_fs if final
+                                          else max(8.0, band_fs + 1.5)),
                                 ha="center", va=va, zorder=7,
                                 bbox=dict(boxstyle="round,pad=0.06",
                                           fc="white", ec="none",
@@ -2000,7 +1999,7 @@ class MarkerUI:
             textvariable=self.lane_font_var, command=self._on_font_size)
         lane_spin.pack(side=tk.LEFT, padx=2)
         lane_spin.bind("<Return>", lambda e: self._on_font_size())
-        ttk.Label(font_row, text="条带").pack(side=tk.LEFT)
+        ttk.Label(font_row, text="条带/分子量").pack(side=tk.LEFT)
         self.band_font_var = tk.StringVar(
             value="%g" % self.opts.get("band_font_size", 6.5))
         band_spin = ttk.Spinbox(
