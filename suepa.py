@@ -95,7 +95,7 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 import cv2
 import numpy as np
@@ -973,14 +973,25 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
         if not (l["marker"] and vals and len(vals) == len(bs) and bs):
             continue
         left, right = model.bounds(i)
-        if l["x"] <= 0.15 * W:
+        side_opt = opts.get("marker_ruler_side", "auto")
+        if side_opt == "left":
+            side, x_anchor = "left", 0.0
+        elif side_opt == "right":
+            side, x_anchor = "right", W
+        elif side_opt == "lane":
+            if l["x"] < 0.5 * W:
+                side, x_anchor = "lane_l", left
+            else:
+                side, x_anchor = "lane_r", right
+        elif l["x"] <= 0.15 * W:
             side, x_anchor = "left", 0.0
         elif l["x"] >= 0.85 * W:
             side, x_anchor = "right", W
         elif l["x"] < 0.5 * W:
-            side, x_anchor = "lane_r", right
-        else:
+            # 左半边的 Marker 往左画，避免盖住右侧样品泳道
             side, x_anchor = "lane_l", left
+        else:
+            side, x_anchor = "lane_r", right
         for k, b in enumerate(bs):
             kda_items.append((side, x_anchor, b["center"], vals[k]))
 
@@ -1071,6 +1082,13 @@ def draw_gel(ax, rgb_bgr, model, final=False, cur=-1, hover=-1,
                     and any(s == "left" for s, _, _, _ in kda_items)) else 0.0)
     right_m = (M if (opts.get("marker_ruler", True)
                      and any(s == "right" for s, _, _, _ in kda_items)) else 0.0)
+    if opts.get("marker_ruler", True):
+        for side, x_anchor, _, _ in kda_items:
+            if side == "lane_l":
+                left_m = max(left_m, max(0.0, 0.65 * M - x_anchor))
+            elif side == "lane_r":
+                right_m = max(right_m,
+                              max(0.0, x_anchor + 0.65 * M - W))
     left_m = max(left_m, lab_left)
     right_m = max(right_m, lab_right)
     if final:
@@ -1707,6 +1725,7 @@ class MarkerUI:
             self.opts.update(opts)
         self.lane_color = "#000000"
         self.opts["lane_color"] = self.lane_color
+        self.opts.setdefault("marker_ruler_side", "auto")
         self.selected_uid = None
         self.hover_uid = None
         self._widget_guard = False
@@ -2042,6 +2061,33 @@ class MarkerUI:
                 variable=self.lane_color_var,
                 command=self._on_lane_color).pack(side=tk.LEFT, padx=3)
 
+        mw_box = ttk.LabelFrame(self.annot_tab, text="分子量显示",
+                                padding=(8, 6))
+        mw_box.pack(fill=tk.X, pady=(0, 8))
+        mw_row = ttk.Frame(mw_box)
+        mw_row.pack(fill=tk.X)
+        self.marker_ruler_var = tk.BooleanVar(
+            value=bool(self.opts.get("marker_ruler", True)))
+        self.all_band_mw_var = tk.BooleanVar(
+            value=bool(self.opts.get("all_band_mw", True)))
+        ttk.Checkbutton(
+            mw_row, text="Marker 标尺", variable=self.marker_ruler_var,
+            command=self._on_mw_display).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            mw_row, text="所有条带分子量", variable=self.all_band_mw_var,
+            command=self._on_mw_display).pack(side=tk.LEFT, padx=(8, 0))
+        side_row = ttk.Frame(mw_box)
+        side_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(side_row, text="标尺位置：").pack(side=tk.LEFT)
+        self.marker_ruler_side_var = tk.StringVar(
+            value=self.opts.get("marker_ruler_side", "auto"))
+        for text, val in (("自动", "auto"), ("泳道旁", "lane"),
+                          ("图左", "left"), ("图右", "right")):
+            ttk.Radiobutton(
+                side_row, text=text, value=val,
+                variable=self.marker_ruler_side_var,
+                command=self._on_mw_display).pack(side=tk.LEFT, padx=2)
+
         dye_box = ttk.LabelFrame(self.annot_tab, text="指示剂前沿",
                                  padding=(8, 6))
         dye_box.pack(fill=tk.X, pady=(0, 8))
@@ -2068,10 +2114,10 @@ class MarkerUI:
 
         band_box = ttk.LabelFrame(self.annot_tab, text="条带列表",
                                   padding=(6, 6))
-        band_box.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        band_box.pack(fill=tk.X, pady=(0, 8))
         cols = ("lane", "band", "dist", "kda", "name")
         self.band_tree = ttk.Treeview(
-            band_box, columns=cols, show="headings", height=8,
+            band_box, columns=cols, show="headings", height=4,
             selectmode="browse")
         for c, text, width in zip(
                 cols, ("泳道", "#", "距/mm", self.model.mw_unit, "名称"),
@@ -2233,12 +2279,21 @@ class MarkerUI:
 
     def _on_layer_var(self, key, var):
         self.opts[key] = bool(var.get())
+        if key == "marker_ruler" and hasattr(self, "marker_ruler_var"):
+            self.marker_ruler_var.set(self.opts[key])
+        if key == "all_band_mw" and hasattr(self, "all_band_mw_var"):
+            self.all_band_mw_var.set(self.opts[key])
         self.redraw()
 
     def _set_opts(self, opts):
         self.opts.update(opts)
         for key, var in self.opts_vars.items():
             var.set(bool(self.opts[key]))
+        if hasattr(self, "marker_ruler_var"):
+            self.marker_ruler_var.set(
+                bool(self.opts.get("marker_ruler", True)))
+            self.all_band_mw_var.set(
+                bool(self.opts.get("all_band_mw", True)))
         self.redraw()
 
     def _preset_measure(self):
@@ -2464,6 +2519,15 @@ class MarkerUI:
     def _on_lane_color(self):
         self.lane_color = self.lane_color_var.get() or "#000000"
         self.opts["lane_color"] = self.lane_color
+        self.redraw()
+
+    def _on_mw_display(self):
+        self.opts["marker_ruler"] = bool(self.marker_ruler_var.get())
+        self.opts["all_band_mw"] = bool(self.all_band_mw_var.get())
+        self.opts["marker_ruler_side"] = self.marker_ruler_side_var.get()
+        for key, var in getattr(self, "opts_vars", {}).items():
+            if key in ("marker_ruler", "all_band_mw"):
+                var.set(bool(self.opts[key]))
         self.redraw()
 
     # -- 条带列表 / 名称表单 ---------------------------------------------
