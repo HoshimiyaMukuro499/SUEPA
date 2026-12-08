@@ -8,11 +8,13 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --icon suepa.ico ^
   --add-data "suepa.png;." ^
   --add-data "suepa.ico;." ^
-  --exclude-module scipy --exclude-module pandas ^
+  --exclude-module pandas ^
   --exclude-module IPython --exclude-module jupyter --exclude-module notebook ^
   --exclude-module PyQt5 --exclude-module PyQt6 ^
   --exclude-module PySide2 --exclude-module PySide6 ^
   --exclude-module wx --exclude-module sphinx --exclude-module pytest ^
+  --hidden-import suepa_quant --hidden-import openpyxl ^
+  --hidden-import scipy.optimize --hidden-import scipy.special ^
   suepa.py
 
 if errorlevel 1 (

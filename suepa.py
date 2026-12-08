@@ -22,7 +22,12 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
   8. 按 t 标注指示剂前沿（dye front）：在整幅图上画一条线，
      并显示它到加样参考线的距离；
   9. 按 c 框选裁剪，之后只显示裁剪范围内的图像；
- 10. 输出标注图 PNG + 长表 CSV（一条带一行，Marker 多条带不会互相覆盖）。
+ 10. 输出标注图 PNG + 长表 CSV（一条带一行，Marker 多条带不会互相覆盖）；
+ 11. 进阶灰度分析（GelPy 引擎）：条带积分 / Gaussian / EMG / 平顶 /
+     Pseudo-Voigt，背景中位数 / 局部线性 / 滚动最小值，自动 RI；
+ 12. 右侧“步骤切换”条和顶部流程标签可自由跳转，随时回到③补标条带；
+     进阶结果支持 CSV / JSON / Excel / Markdown / 框图 / profile 多格式导出；
+ 13. 顶部“帮助 / F1”打开分主题帮助窗口。
 
 用法：
     python suepa.py                  # 弹窗选择文件夹里的图片
@@ -67,6 +72,10 @@ SUEPA — Simplified Unified Electrophoresis Photo Annotator
     <前缀>_gel_flipped.png          实际用于标注的图（已翻转）
     <前缀>_lane_annotated.png       最终标注图
     <前缀>_lane_measurements.csv    测量长表：每条带一行
+    <前缀>_advanced.csv / .json / .xlsx / _report.md
+                                    进阶灰度分析结果（多格式）
+    <前缀>_advanced_boxes.png       进阶条带框图
+    <前缀>_advanced_profiles.png    进阶 lane profile 图
 
 CSV 列：
     lane_index, label, lane_name, is_marker, band_index, band_count,
@@ -95,10 +104,15 @@ import sys
 import textwrap
 import time
 
-__version__ = "0.4.4"
+__version__ = "0.5.1"
 
 import cv2
 import numpy as np
+
+try:
+    import suepa_quant
+except Exception:                     # 模块缺失时仍可用基础功能
+    suepa_quant = None
 
 import matplotlib
 
@@ -1709,6 +1723,77 @@ h / ?：关闭本说明
 所有操作都有按钮；键盘快捷键仍可用。Marker 可连续测多条带。"""
 
 
+HELP_SECTIONS = [
+    ("快速开始", """1. 打开 SUEPA，选择图片（或用 --src 指定）。
+2. ① 点加样参考线；直接按 Enter 用 y=0。
+3. ② 从左到右点每条泳道的中心。
+4. ③ 点条带的上、下边缘；点其他泳道可切换。
+5. ④ 在 Marker / 定量里填 Marker 分子量。
+6. ⑤ 命名条带；⑥ 输出，保存 PNG / CSV。
+
+任何一步都可以点右侧“步骤切换”条或顶部流程标签跳转；
+完成全部流程后仍可回到 ③ 补标漏掉的条带。"""),
+    ("步骤切换", """右侧常驻“步骤切换”条，顶部流程标签也可点击：
+  ① 参考线  ② 泳道  ③ 条带  ④ Marker  ⑤ 命名  ⑥ 输出
+
+- 完成全部流程后点 ③，可回到条带步骤补标；已有泳道和条带不会丢失。
+- ① 重设参考线后，所有距离会自动重算。
+- ② 目前只能把新泳道追加到最右侧；点在已有泳道左侧会提示。
+- ④ / ⑥ 只是切换到对应标签页，不改变已标注内容。
+- 裁剪、指示剂、删除、命名等临时模式会先安全退出，再进入目标步骤。"""),
+    ("条带与泳道", """- 泳道按从左到右追加；点已有泳道左侧会提示顺序错误。
+- 一条带需要点上、下边缘各一次；只点一次不会生成。
+- 条带步骤点其他泳道，可直接切到该泳道继续标。
+- Enter / n：完成当前泳道，进入下一条。
+- s：跳过当前泳道；b：上一条；z：撤销最后一条带；d：清空本泳道。
+- m：设为 / 取消 Marker；k：输入 Marker 各条带分子量。
+- 最上面一条带没有“上一条带”，它的上边界是 profile 起点，不是带间谷。"""),
+    ("Marker 与定量", """- 单位可选 kDa（蛋白）或 bp（核酸）。
+- 选择 Marker 泳道，按从上到下输入每条带的数值；数量必须等于条带数。
+- 标准曲线：距离–log10(分子量) 线性拟合，给出方程和 R²。
+- 同时给出全局拟合分子量和相邻 Marker 分段插值分子量；
+  超出 Marker 范围的拟合值带 ~。
+- 基础灰度：平均 / 最小 / 最大 / 背景 / 净信号 / 面积。"""),
+    ("进阶灰度分析", """入口：Marker / 定量 → 进阶灰度分析（GelPy 引擎）…
+
+- 拟合模型：面积积分 / Gaussian / EMG / 平顶 / Pseudo-Voigt。
+- 背景：条带外中位数 / 局部线性 / 滚动最小值。
+- RI 目标：每泳道最上方条带 / 当前选中条带。
+- 高级选项：泳道宽度、平滑、背景锚点、拟合窗口、饱和阈值、
+  极性（暗带 / 亮带）、RI 分母、合并相邻带、固定 T 窗口。
+- RI = 目标带 / 分母；同时给积分版和拟合版。
+- R² < 0.8 自动回退积分，模型列标 fallback。
+- 饱和条带（暗带最小灰度低 / 亮带最大灰度高）只能作相对比较。
+- 结果表里 T = 目标带；RI 列在拟合面积后面。"""),
+    ("导出与格式", """- 输出页“保存 PNG / CSV”：主标注图 + 测量长表。
+- 输出页“导出进阶定量结果…”：CSV / JSON / Excel / Markdown /
+  条带框图 PNG / lane profile PNG，可多选。
+- 可自选输出文件夹和文件名前缀；默认写到程序所在文件夹。
+- Excel 需要 openpyxl；缺失时该格式自动禁用。
+- 文件被 Excel / 看图软件占用时，会提示或写到 _alt 文件。"""),
+    ("快捷键", """h / ?：快速说明浮层；F1：打开本帮助窗口
+Enter / n：完成当前泳道；m：Marker；k：分子量
+l：命名模式；s：跳过；b：上一条；z：撤销带；d：清空泳道
+f：重设参考线；t：指示剂前沿；c：框选裁剪
+q：保存并退出；r：适应窗口；滚轮缩放；方向键平移
+Esc：取消 / 退出当前模式"""),
+    ("常见问题", """- 保存失败 / 文件被占用：关闭 Excel、看图软件后重试；
+  或使用自动生成的 _alt 文件。
+- 拟合回退：该条带 R² < 0.8，可能太平 / 太弱；换 Gaussian 或平顶，
+  或调整拟合窗口 / 背景锚点。
+- RI 和别人不一致：先确认 T 框、下方框、RI 分母、泳道宽度是否一致；
+  不同标注者的绝对 RI 不能直接比。
+- 条带饱和：暗带最小灰度接近 0、亮带最大灰度接近 255；
+  需要稀释或降低曝光后重跑。
+- 想补中间泳道：目前只能最右侧追加；中间插入请用 CSV 重开，
+  或撤销后重标。"""),
+    ("关于", """SUEPA %s
+Simplified Unified Electrophoresis Photo Annotator
+https://github.com/HoshimiyaMukuro499/SUEPA
+MIT License""" % __version__),
+]
+
+
 class MarkerUI:
     def __init__(self, rgb_bgr, model, out_prefix, src_path,
                  kda_arg=None, dye_front_px=None, dye_front_mm=None,
@@ -1748,6 +1833,14 @@ class MarkerUI:
         self.quant_window = None
         self.quant_canvas = None
         self.quant_tree = None
+        self.help_window = None
+        # 进阶灰度分析
+        self.adv_window = None
+        self.adv_tree = None
+        self.adv_rows = []
+        self.adv_meta = {}
+        self.adv_profiles = {}
+        self.adv_lanes = []
         # 应用内裁剪
         self.crop_start = None      # 拖拽起点 (x, y)
         self.crop_rect = None       # [x0, y0, x1, y1]
@@ -1818,15 +1911,21 @@ class MarkerUI:
         self.top_bar = ttk.Frame(self.root, padding=(12, 8, 12, 4))
         self.top_bar.pack(side=tk.TOP, fill=tk.X)
         self.step_labels = []
-        for name in ("① 加样参考线", "② 划分泳道", "③ 测量条带",
-                     "④ Marker 分子量", "⑤ 命名标注", "⑥ 输出"):
-            lbl = ttk.Label(self.top_bar, text=name, style="Step.TLabel")
+        for i, name in enumerate(("① 加样参考线", "② 划分泳道", "③ 测量条带",
+                                  "④ Marker 分子量", "⑤ 命名标注", "⑥ 输出")):
+            lbl = ttk.Label(self.top_bar, text=name, style="Step.TLabel",
+                            cursor="hand2")
             lbl.pack(side=tk.LEFT, padx=(0, 14))
+            lbl.bind("<Button-1>",
+                     lambda e, k=i + 1: self._goto_step(k))
             self.step_labels.append(lbl)
         self.file_label = ttk.Label(
             self.top_bar, text=os.path.basename(src_path),
             style="Hint.TLabel", anchor="e")
         self.file_label.pack(side=tk.RIGHT)
+        ttk.Button(self.top_bar, text="帮助 / F1",
+                   command=self._open_help_window).pack(
+            side=tk.RIGHT, padx=(0, 10))
 
         # 主体：左侧画布 + 右侧原生控件面板
         self.main = ttk.Frame(self.root, padding=(8, 0, 8, 8))
@@ -1838,7 +1937,7 @@ class MarkerUI:
         self.canvas_frame = ttk.Frame(self.main)
         self.canvas_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.fig = Figure(figsize=(10, 6), dpi=100)
+        self.fig = Figure(figsize=(9, 6), dpi=100)
         self.ax = self.fig.add_subplot(111)
         self.fig.subplots_adjust(left=0.01, right=0.99,
                                  top=0.99, bottom=0.01)
@@ -1876,6 +1975,7 @@ class MarkerUI:
         self.canvas.mpl_connect("scroll_event", self.on_scroll)
         self.canvas.mpl_connect("motion_notify_event", self.on_motion)
         self.root.protocol("WM_DELETE_WINDOW", self._on_window_close)
+        self.root.bind("<F1>", lambda e: self._open_help_window())
 
         self._refresh_band_tree()
         self._refresh_marker_ui()
@@ -1937,6 +2037,18 @@ class MarkerUI:
             pass
 
     def _build_panel(self):
+        # 常驻的步骤切换条：任何步骤都能直接跳回去补标，不必线性走一遍。
+        step_box = ttk.LabelFrame(self.panel, text="步骤切换（可随时跳转）",
+                                  padding=(6, 4))
+        step_box.pack(fill=tk.X, pady=(0, 6))
+        for i, text in enumerate(("① 参考线", "② 泳道", "③ 条带",
+                                  "④ Marker", "⑤ 命名", "⑥ 输出")):
+            ttk.Button(step_box, text=text, takefocus=False,
+                       command=lambda k=i + 1: self._goto_step(k)).grid(
+                row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
+        for c in range(2):
+            step_box.columnconfigure(c, weight=1)
+
         self.notebook = ttk.Notebook(self.panel)
         self.notebook.pack(fill=tk.BOTH, expand=True)
 
@@ -1991,24 +2103,28 @@ class MarkerUI:
             row=2, column=0, columnspan=2, sticky="ew", padx=2, pady=2)
         font_row = ttk.Frame(self.display_tab)
         font_row.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(font_row, text="字号：泳道").pack(side=tk.LEFT)
+        font_row.columnconfigure(1, weight=1)
+        ttk.Label(font_row, text="泳道字号").grid(
+            row=0, column=0, sticky="w")
         self.lane_font_var = tk.StringVar(
             value="%g" % self.opts.get("lane_font_size", 8.0))
         lane_spin = ttk.Spinbox(
             font_row, from_=5, to=24, width=4,
             textvariable=self.lane_font_var, command=self._on_font_size)
-        lane_spin.pack(side=tk.LEFT, padx=2)
+        lane_spin.grid(row=0, column=1, sticky="w", padx=2, pady=1)
         lane_spin.bind("<Return>", lambda e: self._on_font_size())
-        ttk.Label(font_row, text="条带/分子量").pack(side=tk.LEFT)
+        ttk.Label(font_row, text="条带字号").grid(
+            row=1, column=0, sticky="w")
         self.band_font_var = tk.StringVar(
             value="%g" % self.opts.get("band_font_size", 6.5))
         band_spin = ttk.Spinbox(
             font_row, from_=5, to=24, width=4,
             textvariable=self.band_font_var, command=self._on_font_size)
-        band_spin.pack(side=tk.LEFT, padx=2)
+        band_spin.grid(row=1, column=1, sticky="w", padx=2, pady=1)
         band_spin.bind("<Return>", lambda e: self._on_font_size())
         ttk.Button(font_row, text="应用",
-                   command=self._on_font_size).pack(side=tk.LEFT, padx=3)
+                   command=self._on_font_size).grid(
+            row=0, column=2, rowspan=2, sticky="ns", padx=4)
         ttk.Label(self.display_tab,
                   text="勾选立即预览；保存时使用当前勾选。",
                   style="Hint.TLabel", wraplength=240,
@@ -2195,23 +2311,26 @@ class MarkerUI:
                 color_row, text=text, value=val,
                 variable=self.name_color_var,
                 command=self._on_name_color).pack(side=tk.LEFT, padx=2)
+        custom_row = ttk.Frame(form)
+        custom_row.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(custom_row, text="自定义：").pack(side=tk.LEFT)
         self.color_btn = tk.Button(
-            color_row, text="自定…", width=6,
+            custom_row, text="自定…", width=6,
             command=self._choose_label_color)
         self.color_btn.pack(side=tk.LEFT, padx=2)
         self.color_swatch = tk.Label(
-            color_row, text="  ", width=3, bg=self.name_color,
+            custom_row, text="  ", width=3, bg=self.name_color,
             relief="solid", bd=1)
         self.color_swatch.pack(side=tk.LEFT, padx=2)
         btns = ttk.Frame(form)
         btns.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(btns, text="应用名称",
+        ttk.Button(btns, text="应用名称", width=8,
                    command=self._apply_name_from_form).pack(
             side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(btns, text="删除名称",
+        ttk.Button(btns, text="删除名称", width=8,
                    command=self._on_delete_label_clicked).pack(
             side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(btns, text="图上点选",
+        ttk.Button(btns, text="图上点选", width=8,
                    command=self.start_naming).pack(
             side=tk.LEFT, expand=True, fill=tk.X, padx=2)
 
@@ -2296,6 +2415,9 @@ class MarkerUI:
         self.notebook.add(self.output_tab, text="输出")
         ttk.Button(self.output_tab, text="保存 PNG / CSV",
                    command=self._on_save_clicked).pack(
+            fill=tk.X, pady=3)
+        ttk.Button(self.output_tab, text="导出进阶定量结果…",
+                   command=self._export_advanced_dialog).pack(
             fill=tk.X, pady=3)
         ttk.Button(self.output_tab, text="适应窗口（r）",
                    command=self._fit_view_button).pack(
@@ -2869,6 +2991,18 @@ class MarkerUI:
         self.quant_window = None
         self.quant_canvas = None
         self.quant_tree = None
+        self.help_window = None
+        # 进阶灰度分析
+        self.adv_window = None
+        self.adv_tree = None
+        self.adv_rows = []
+        self.adv_meta = {}
+        self.adv_profiles = {}
+        self.adv_lanes = []
+        self.adv_model_var = tk.StringVar(value="Gaussian")
+        self.adv_bg_var = tk.StringVar(value="局部线性")
+        self.adv_target_var = tk.StringVar(value="每泳道最上方条带")
+        self.adv_summary_var = tk.StringVar(value="尚未运行进阶分析。")
 
     def _refresh_quant_window(self):
         if getattr(self, "quant_window", None) is None:
@@ -2954,6 +3088,466 @@ class MarkerUI:
             self._msg("已导出定量表：%s" % path)
         except Exception as e:
             self._msg("导出失败：%s" % e)
+
+    # -- 进阶灰度分析（GelPy 引擎） ---------------------------------------
+    def _ensure_adv_vars(self):
+        if not hasattr(self, "adv_model_var"):
+            self.adv_model_var = tk.StringVar(value="Gaussian")
+            self.adv_bg_var = tk.StringVar(value="局部线性")
+            self.adv_target_var = tk.StringVar(value="每泳道最上方条带")
+            self.adv_summary_var = tk.StringVar(value="尚未运行进阶分析。")
+            self.adv_trim_var = tk.StringVar(value="100%")
+            self.adv_smooth_var = tk.StringVar(value="5")
+            self.adv_margin_var = tk.StringVar(value="8")
+            self.adv_pad_var = tk.StringVar(value="6")
+            self.adv_sat_var = tk.StringVar(value="20")
+            self.adv_polarity_var = tk.StringVar(value="暗带（亮背景）")
+            self.adv_denom_var = tk.StringVar(value="全部条带")
+            self.adv_merge_var = tk.StringVar(value="关闭")
+            self.adv_fixed_var = tk.BooleanVar(value=False)
+            self.adv_fixed_top_var = tk.StringVar(value="115")
+            self.adv_fixed_bottom_var = tk.StringVar(value="150")
+
+    def _advanced_lanes(self):
+        labels = self.model.labels()
+        out = []
+        for i, l in enumerate(self.model.lanes):
+            left, right = self.model.bounds(i)
+            bands = [dict(top=b["top"], bottom=b["bottom"], uid=b["uid"])
+                     for b in sorted(self.model.bands.get(i, []),
+                                     key=lambda x: x["center"])]
+            out.append(dict(label=labels[i], left=left, right=right,
+                            marker=bool(l["marker"]), bands=bands, index=i))
+        return out
+
+    def _run_advanced(self):
+        self._ensure_adv_vars()
+        if suepa_quant is None:
+            self._msg("未找到 suepa_quant.py，无法使用进阶分析。")
+            return
+        lanes = self._advanced_lanes()
+        if not any((not l["marker"]) and l["bands"] for l in lanes):
+            self.adv_summary_var.set(
+                "还没有可分析的条带：先完成泳道和条带标注。")
+            return
+        target_uid = None
+        if self.adv_target_var.get().startswith("当前"):
+            target_uid = self.selected_uid
+            if target_uid is None:
+                self._msg("当前没有选中条带，已改用每泳道最上方条带。")
+        try:
+            fixed = None
+            if self.adv_fixed_var.get():
+                ft = float(self.adv_fixed_top_var.get())
+                fb = float(self.adv_fixed_bottom_var.get())
+                if fb <= ft:
+                    raise ValueError
+                fixed = (ft, fb)
+            trim = {"100%": 0.0, "90%": 0.05, "80%": 0.10,
+                    "60%": 0.20}.get(self.adv_trim_var.get(), 0.0)
+            smooth = {"无": 1, "3": 3, "5": 5,
+                      "7": 7}.get(self.adv_smooth_var.get(), 5)
+            margin = int(self.adv_margin_var.get())
+            pad = int(self.adv_pad_var.get())
+            sat = float(self.adv_sat_var.get())
+            pol = ("light" if "亮带" in self.adv_polarity_var.get()
+                   else "dark")
+            denom = {"全部条带": "all",
+                     "目标带 + 下方条带": "target_lower",
+                     "整条泳道 profile": "profile"}.get(
+                         self.adv_denom_var.get(), "all")
+            merge = (0.0 if self.adv_merge_var.get() == "关闭"
+                     else float(self.adv_merge_var.get()))
+        except Exception:
+            self._msg("高级选项里有无效数值（固定 T 窗口或合并距离）。")
+            return
+        try:
+            self.root.config(cursor="watch")
+            self.root.update_idletasks()
+            rows, meta, profiles = suepa_quant.analyze(
+                self.rgb, lanes,
+                model_name=self.adv_model_var.get(),
+                bg_name=self.adv_bg_var.get(),
+                target_uid=target_uid, smooth=smooth,
+                roi_trim=trim, bg_margin=margin, fit_pad=pad,
+                sat_threshold=sat, polarity=pol,
+                ri_denominator=denom, merge_gap=merge,
+                fixed_window=fixed)
+        except Exception as e:
+            self._msg("进阶分析失败：%s" % e)
+            return
+        finally:
+            try:
+                self.root.config(cursor="")
+            except Exception:
+                pass
+        self.adv_rows = rows
+        self.adv_meta = meta
+        self.adv_profiles = profiles
+        self.adv_lanes = lanes
+        self._refresh_advanced_table()
+
+    def _open_help_window(self):
+        if getattr(self, "help_window", None) is not None:
+            try:
+                self.help_window.lift()
+                return
+            except Exception:
+                self.help_window = None
+        win = tk.Toplevel(self.root)
+        win.title("SUEPA 帮助")
+        win.geometry("1000x720")
+        win.transient(self.root)
+        self.help_window = win
+        win.protocol("WM_DELETE_WINDOW", self._close_help_window)
+
+        body = ttk.Frame(win, padding=(10, 10))
+        body.pack(fill=tk.BOTH, expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="ns")
+        lb = tk.Listbox(left, width=12, activestyle="none",
+                        exportselection=False)
+        lb.pack(side=tk.LEFT, fill=tk.Y)
+        sb = ttk.Scrollbar(left, orient="vertical", command=lb.yview)
+        sb.pack(side=tk.LEFT, fill=tk.Y)
+        lb.configure(yscrollcommand=sb.set)
+
+        right = ttk.Frame(body)
+        right.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+        txt = tk.Text(right, wrap="char", width=20, height=30,
+                      padx=14, pady=12, relief="flat",
+                      font=("Microsoft YaHei", 10),
+                      spacing1=2, spacing3=4)
+        ts = ttk.Scrollbar(right, orient="vertical", command=txt.yview)
+        ts.grid(row=0, column=1, sticky="ns")
+        txt.configure(yscrollcommand=ts.set)
+        txt.grid(row=0, column=0, sticky="nsew")
+        txt.tag_configure("title", font=("Microsoft YaHei", 13, "bold"),
+                          spacing3=8)
+        txt.tag_configure("body", font=("Microsoft YaHei", 10), spacing3=4)
+
+        for title, _ in HELP_SECTIONS:
+            lb.insert("end", title)
+
+        def show(evt=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            title, content = HELP_SECTIONS[sel[0]]
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            txt.insert("end", title + "\n", "title")
+            txt.insert("end", content, "body")
+            txt.configure(state="disabled")
+            txt.see("1.0")
+
+        self.help_list = lb
+        self.help_text = txt
+        lb.bind("<<ListboxSelect>>", show)
+        lb.selection_set(0)
+        show()
+
+        bar = ttk.Frame(win, padding=(10, 0, 10, 10))
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="关闭",
+                   command=self._close_help_window).pack(side=tk.RIGHT)
+
+    def _close_help_window(self):
+        try:
+            self.help_window.destroy()
+        except Exception:
+            pass
+        self.help_window = None
+
+    def _open_advanced_window(self):
+        self._ensure_adv_vars()
+        if suepa_quant is None:
+            self._msg("未找到 suepa_quant.py，无法使用进阶分析。")
+            return
+        if getattr(self, "adv_window", None) is not None:
+            try:
+                self.adv_window.lift()
+                self._refresh_advanced_table()
+                return
+            except Exception:
+                self.adv_window = None
+        win = tk.Toplevel(self.root)
+        win.title("进阶灰度分析（GelPy 引擎）")
+        win.geometry("1300x780")
+        win.transient(self.root)
+        self.adv_window = win
+        win.protocol("WM_DELETE_WINDOW", self._close_advanced_window)
+
+        box = ttk.LabelFrame(win, text="分析设置", padding=(10, 8))
+        box.pack(fill=tk.X, padx=10, pady=(10, 4))
+        row = ttk.Frame(box)
+        row.pack(fill=tk.X)
+        ttk.Label(row, text="拟合模型：").pack(side=tk.LEFT)
+        ttk.Combobox(row, textvariable=self.adv_model_var,
+                     values=suepa_quant.MODELS, state="readonly",
+                     width=18).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Label(row, text="背景：").pack(side=tk.LEFT)
+        ttk.Combobox(row, textvariable=self.adv_bg_var,
+                     values=suepa_quant.BACKGROUNDS, state="readonly",
+                     width=13).pack(side=tk.LEFT, padx=(0, 12))
+        ttk.Label(row, text="RI 目标：").pack(side=tk.LEFT)
+        ttk.Combobox(row, textvariable=self.adv_target_var,
+                     values=("每泳道最上方条带", "当前选中条带"),
+                     state="readonly", width=16).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(row, text="运行分析",
+                   command=self._run_advanced).pack(side=tk.LEFT)
+        ttk.Label(box,
+                  text="积分 = 框内局部背景校正；拟合 = Gaussian / EMG / 平顶；"
+                       "RI = 目标带 / 分母。R² < 0.8 时自动回退积分。",
+                  style="Hint.TLabel", wraplength=1240,
+                  justify=tk.LEFT).pack(fill=tk.X, pady=(4, 0))
+
+        adv = ttk.LabelFrame(win, text="高级选项（影响结果，按需调整）",
+                             padding=(10, 6))
+        adv.pack(fill=tk.X, padx=10, pady=(2, 4))
+        specs = [
+            ("泳道宽度", self.adv_trim_var, ("100%", "90%", "80%", "60%")),
+            ("平滑", self.adv_smooth_var, ("无", "3", "5", "7")),
+            ("背景锚点", self.adv_margin_var, ("3", "5", "8", "12")),
+            ("拟合窗口", self.adv_pad_var, ("0", "3", "6", "10")),
+            ("饱和阈值", self.adv_sat_var, ("10", "20", "30")),
+            ("极性", self.adv_polarity_var,
+             ("暗带（亮背景）", "亮带（暗背景）")),
+            ("RI 分母", self.adv_denom_var,
+             ("全部条带", "目标带 + 下方条带", "整条泳道 profile")),
+            ("合并相邻带", self.adv_merge_var, ("关闭", "2", "5", "10")),
+        ]
+        for i, (lab, var, vals) in enumerate(specs):
+            rr, cc = divmod(i, 3)
+            ttk.Label(adv, text=lab).grid(
+                row=rr, column=cc * 2, sticky="e", padx=(4, 2), pady=2)
+            ttk.Combobox(adv, textvariable=var, values=vals,
+                         state="readonly", width=11).grid(
+                row=rr, column=cc * 2 + 1, sticky="w",
+                padx=(0, 10), pady=2)
+        frow = ttk.Frame(adv)
+        frow.grid(row=3, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(frow, text="固定 T 窗口（仅目标带）",
+                        variable=self.adv_fixed_var).pack(side=tk.LEFT)
+        ttk.Label(frow, text="上").pack(side=tk.LEFT, padx=(8, 2))
+        ttk.Entry(frow, textvariable=self.adv_fixed_top_var,
+                  width=5).pack(side=tk.LEFT)
+        ttk.Label(frow, text="下").pack(side=tk.LEFT, padx=(8, 2))
+        ttk.Entry(frow, textvariable=self.adv_fixed_bottom_var,
+                  width=5).pack(side=tk.LEFT)
+        ttk.Label(frow, text="px；勾选后所有泳道目标带用同一 y 窗口",
+                  style="Hint.TLabel").pack(side=tk.LEFT, padx=6)
+
+        ttk.Label(win, textvariable=self.adv_summary_var,
+                  style="Hint.TLabel", wraplength=1260,
+                  justify=tk.LEFT).pack(fill=tk.X, padx=10, pady=(0, 4))
+
+        table = ttk.Frame(win, padding=(10, 0, 10, 4))
+        table.pack(fill=tk.BOTH, expand=True)
+        cols = ("lane", "target", "band", "top", "bottom", "width",
+                "height", "area", "fit", "RI", "RIfit", "r2", "model",
+                "min", "sat")
+        heads = ("泳道", "目标", "带#", "上", "下", "宽", "峰高",
+                 "积分面积", "拟合面积", "RI", "RI(拟合)", "R²",
+                 "拟合模型", "极值灰度", "饱和")
+        widths = (60, 42, 42, 52, 52, 48, 58, 82, 82, 58, 68, 55,
+                  120, 72, 45)
+        self.adv_tree = ttk.Treeview(table, columns=cols, show="headings",
+                                     height=13)
+        for c, text, width in zip(cols, heads, widths):
+            self.adv_tree.heading(c, text=text)
+            self.adv_tree.column(c, width=width, anchor="center",
+                                 stretch=False)
+        vs = ttk.Scrollbar(table, orient="vertical",
+                           command=self.adv_tree.yview)
+        hs = ttk.Scrollbar(table, orient="horizontal",
+                           command=self.adv_tree.xview)
+        self.adv_tree.configure(yscrollcommand=vs.set,
+                                xscrollcommand=hs.set)
+        self.adv_tree.grid(row=0, column=0, sticky="nsew")
+        vs.grid(row=0, column=1, sticky="ns")
+        hs.grid(row=1, column=0, sticky="ew")
+        table.rowconfigure(0, weight=1)
+        table.columnconfigure(0, weight=1)
+
+        bar = ttk.Frame(win, padding=(10, 4, 10, 10))
+        bar.pack(fill=tk.X)
+        ttk.Button(bar, text="导出所选格式…",
+                   command=self._export_advanced_dialog).pack(
+            side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="预览 lane profile",
+                   command=self._preview_advanced_profiles).pack(
+            side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="关闭",
+                   command=self._close_advanced_window).pack(side=tk.RIGHT)
+
+        if not self.adv_rows:
+            self._run_advanced()
+        else:
+            self._refresh_advanced_table()
+
+    def _close_advanced_window(self):
+        try:
+            self.adv_window.destroy()
+        except Exception:
+            pass
+        self.adv_window = None
+        self.adv_tree = None
+
+    def _refresh_advanced_table(self):
+        self._ensure_adv_vars()
+        tree = getattr(self, "adv_tree", None)
+        if tree is None:
+            return
+        tree.delete(*tree.get_children())
+        rows = self.adv_rows
+        for r in rows:
+            r2 = r.get("fit_r2")
+            r2s = ("—" if r2 is None or
+                   (isinstance(r2, float) and np.isnan(r2)) else "%.3f" % r2)
+            tree.insert("", "end", values=(
+                r["lane"], "T" if r["is_target"] else "", r["band"],
+                "%.1f" % r["top"],
+                "%.1f" % r["bottom"], "%.1f" % r["width"],
+                "%.1f" % r["peak_height"], "%.1f" % r["area"],
+                "%.1f" % r["fit_area"], "%.3f" % r["RI"],
+                "%.3f" % r["RI_fit"], r2s, r["fit_model"],
+                "%.0f" % r["min_gray"], "是" if r["saturated"] else "",
+            ))
+        if rows:
+            fb = sum(1 for r in rows
+                     if not r.get("fit_ok") and "integral" not in
+                     str(r.get("fit_model")))
+            denom_txt = {"all": "全部条带",
+                         "target_lower": "目标带+下方",
+                         "profile": "整条 profile"}.get(
+                             self.adv_meta.get("ri_denominator", "all"),
+                             "全部条带")
+            width_txt = "%d%%" % round(
+                100 * (1 - 2 * float(self.adv_meta.get("roi_trim", 0.0))))
+            self.adv_summary_var.set(
+                "模型：%s；背景：%s；分母：%s；泳道宽度 %s；"
+                "%d 泳道 / %d 条带；拟合回退 %d 条。"
+                % (self.adv_meta.get("model", ""),
+                   self.adv_meta.get("background", ""),
+                   denom_txt, width_txt,
+                   self.adv_meta.get("n_lanes", 0), len(rows), fb))
+        else:
+            self.adv_summary_var.set("没有结果：先标注条带再运行。")
+
+    def _preview_advanced_profiles(self):
+        if not self.adv_rows:
+            self._run_advanced()
+        if not self.adv_rows or suepa_quant is None:
+            return
+        path = os.path.join(BASE,
+                            self.out_prefix + "_advanced_profiles_preview.png")
+        try:
+            suepa_quant.export_profiles_png(self.adv_profiles,
+                                            self.adv_rows, path)
+        except Exception as e:
+            self._msg("生成 profile 失败：%s" % e)
+            return
+        try:
+            os.startfile(path)
+        except Exception:
+            self._msg("已生成：%s" % path)
+
+    def _export_advanced_dialog(self):
+        if suepa_quant is None:
+            self._msg("未找到 suepa_quant.py，无法导出进阶结果。")
+            return
+        if not self.adv_rows:
+            self._run_advanced()
+        if not self.adv_rows:
+            self._msg("没有可导出的进阶结果。")
+            return
+        try:
+            from tkinter import filedialog
+        except Exception:
+            filedialog = None
+        try:
+            import openpyxl  # noqa: F401
+            excel_ok = True
+        except Exception:
+            excel_ok = False
+        win = tk.Toplevel(self.root)
+        win.title("导出进阶定量结果")
+        win.geometry("560x470")
+        win.transient(self.root)
+        box = ttk.LabelFrame(win, text="输出格式", padding=(10, 8))
+        box.pack(fill=tk.X, padx=12, pady=(12, 6))
+        defaults = [("csv", "CSV 长表（每条带一行）", True),
+                    ("json", "JSON（含参数与全部字段）", True),
+                    ("xlsx", "Excel 工作簿（需 openpyxl）", excel_ok),
+                    ("md", "Markdown 报告", True),
+                    ("boxes", "条带框图 PNG", True),
+                    ("profiles", "Lane profile 图 PNG", True)]
+        fmt_vars = {}
+        for i, (key, label, default) in enumerate(defaults):
+            var = tk.BooleanVar(value=default)
+            cb = ttk.Checkbutton(box, text=label, variable=var)
+            cb.grid(row=i // 2, column=i % 2, sticky="w", padx=6, pady=4)
+            if key == "xlsx" and not excel_ok:
+                cb.state(["disabled"])
+            fmt_vars[key] = var
+        row = ttk.Frame(win)
+        row.pack(fill=tk.X, padx=12, pady=4)
+        ttk.Label(row, text="文件名前缀：").pack(side=tk.LEFT)
+        prefix_var = tk.StringVar(value=self.out_prefix)
+        ttk.Entry(row, textvariable=prefix_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        drow = ttk.Frame(win)
+        drow.pack(fill=tk.X, padx=12, pady=4)
+        ttk.Label(drow, text="输出文件夹：").pack(side=tk.LEFT)
+        dir_var = tk.StringVar(value=BASE)
+        ttk.Entry(drow, textvariable=dir_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+        def browse():
+            if filedialog is None:
+                return
+            p = filedialog.askdirectory(initialdir=dir_var.get() or BASE)
+            if p:
+                dir_var.set(p)
+
+        ttk.Button(drow, text="选择…", command=browse).pack(side=tk.LEFT)
+        open_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(win, text="导出后打开文件夹",
+                        variable=open_var).pack(anchor="w", padx=18)
+        status = tk.StringVar(value="选择格式后点“导出”。")
+        ttk.Label(win, textvariable=status, style="Hint.TLabel",
+                  wraplength=520, justify=tk.LEFT).pack(
+            fill=tk.X, padx=12, pady=(4, 0))
+
+        def do_export():
+            formats = {k for k, v in fmt_vars.items() if v.get()}
+            if not formats:
+                status.set("至少选择一种格式。")
+                return
+            outdir = dir_var.get().strip() or BASE
+            prefix = prefix_var.get().strip() or self.out_prefix
+            try:
+                out = suepa_quant.export_all(
+                    self.adv_rows, self.adv_meta, self.rgb,
+                    self.adv_lanes, self.adv_profiles,
+                    outdir, prefix, formats)
+            except Exception as e:
+                status.set("导出失败：%s" % e)
+                return
+            status.set("已导出 %d 个文件到 %s" % (len(out), outdir))
+            if open_var.get():
+                try:
+                    os.startfile(outdir)
+                except Exception:
+                    pass
+
+        ttk.Button(win, text="导出", command=do_export).pack(
+            side=tk.BOTTOM, pady=10)
 
     # -- 编辑 / 撤销按钮 ---------------------------------------------------
     def _require_state(self, allowed, msg):
@@ -3070,6 +3664,64 @@ class MarkerUI:
         self.pending_top = None
         self._msg("现在在图上点一下指示剂前沿的水平位置；Esc 取消；"
                   "也可以回到“条带标注”页直接输入 mm。")
+        self._update_hud()
+        self.redraw()
+
+    def _goto_step(self, n):
+        """自由切换步骤：先退出临时的裁剪/指示剂/删除/命名模式，
+        再进入目标步骤；任何步骤都能回到③补标条带。"""
+        if self.state == "crop":
+            try:
+                self.cancel_crop()
+            except Exception:
+                self.state = "bands" if self.model.lanes else "lanes"
+        if self.state == "dye":
+            self.state = self._state_before_dye or "bands"
+            self._state_before_dye = None
+        if self.state == "delete":
+            self.state = self._state_before_delete or "bands"
+            self._state_before_delete = None
+        if self.state == "names":
+            self.state = self._state_before_names or "bands"
+            self._state_before_names = None
+        self.pending_top = None
+
+        if n == 1:
+            self._ref_return = ("bands" if self.model.bands else
+                                ("lanes" if self.model.lanes else None))
+            self.state = "ref"
+            self._msg("第 1 步：点击新的加样参考线；Enter 用 y=0；Esc 返回。")
+        elif n == 2:
+            self.state = "lanes"
+            self.cur = 0
+            self._msg("第 2 步：在现有泳道右侧点击可追加泳道；"
+                      "Enter 进入条带测量。已有泳道和条带不会丢失。")
+        elif n == 3:
+            if not self.model.lanes:
+                self._msg("还没有泳道：先完成第 2 步。")
+                self.state = "lanes"
+            else:
+                self.state = "bands"
+                if not (0 <= self.cur < len(self.model.lanes)):
+                    self.cur = 0
+                self._msg("第 3 步：点击任意泳道的条带上下边缘；"
+                          "点其他泳道可切换；漏标的条带可在这里补。")
+        elif n == 4:
+            self.notebook.select(self.quant_tab)
+            self._refresh_quant_summary()
+            self._msg("第 4 步：在“Marker / 定量”里填写 Marker 分子量。")
+        elif n == 5:
+            if not self.model.bands:
+                self._msg("还没有条带：先完成第 3 步。")
+                self.state = "bands" if self.model.lanes else "lanes"
+            else:
+                self.start_naming()
+                return
+        elif n == 6:
+            self.notebook.select(self.output_tab)
+            self._refresh_quant_summary()
+            self._msg("第 6 步：选择输出图层；保存 PNG/CSV，"
+                      "或打开进阶定量导出。")
         self._update_hud()
         self.redraw()
 
